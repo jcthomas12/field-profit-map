@@ -1,0 +1,9 @@
+{
+  "name": "field-profit-map",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Per-field profitability maps from John Deere Operations Center yield data",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field Profit Map</title>
+<meta name="claude:search" content="A field profitability mapping tool for farmers. Load yield files exported from John Deere Operations Center (shapefile zip, GeoJSON or CSV), enter crop price and input costs, and see a grid map of each field colored from money-losing to most profitable spots, with zone tables and a profit histogram. Works like a precision-ag profit or ROI map.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: a working agronomy tool, calm and exact, like a good seed-dealer field report.
+IDEA: the printed yield map an agronomist spreads on the truck hood, now with dollars.
+PICTURE: the field itself, gridded and colored from loss (brick) to profit (deep green).
+COLOUR and TYPE: soil-dark ink on off-white paper, crop green and brick red, wheat gold accent; Public Sans.
+LAYOUT: controls in a left rail, map and headline numbers to the right, zones and histogram below.
+*/
+:root{color-scheme:light dark;--bg:light-dark(#f6f4ee,#151711);--card:light-dark(#fff,#1e211a);--ink:light-dark(#22201b,#ece9df);--mute:light-dark(#6b665a,#a9a493);--line:light-dark(#e2ddd0,#33372c);--green:#1f7a3a;--red:#b23a2b;--gold:#c99a2e;--acc:light-dark(#1f5f33,#7fcf8f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Public Sans",system-ui,sans-serif;overflow-x:clip}
+header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;padding:18px max(3vw,16px) 6px}
+h1{font-size:clamp(26px,3.4vw,36px);line-height:1.05;margin:0;font-weight:800;text-wrap:balance}
+h2{font-size:17px;margin:0 0 8px}h3{font-size:14px;margin:14px 0 6px;color:var(--mute);font-weight:600}
+.sub{color:var(--mute)}
+.wrap{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:18px;padding:10px max(3vw,16px) 40px}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--mute);margin:8px 0 3px}
+input,select,button{font:inherit;font-size:16px;color:inherit}
+input[type=number],input[type=text],select{width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);min-height:40px}
+button{min-height:40px;padding:8px 14px;border-radius:7px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+button.pri{background:var(--acc);color:light-dark(#fff,#10170f);border-color:transparent}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 110px;gap:8px;align-items:center}
+.row+.row{margin-top:6px}.row span{font-size:14px}
+.money{position:relative}.money input{padding-left:20px}.money::before{content:"$";position:absolute;left:9px;top:9px;color:var(--mute)}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:18px;text-align:center;cursor:pointer;color:var(--mute)}
+.drop.on{border-color:var(--acc);color:var(--ink)}
+.layer{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.layer b{display:block;font-size:14px;overflow-wrap:anywhere}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.kpi small{display:block;color:var(--mute);font-size:13px}.kpi strong{font-size:clamp(20px,2.4vw,26px);white-space:nowrap}
+.neg{color:var(--red)}.pos{color:var(--green)}
+:root[data-theme=dark] .pos,:root:not([data-theme=light]) .pos{color:light-dark(var(--green),#6fcf86)}
+.mapbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.fig{position:relative;height:min(68vh,620px);min-height:340px;border-radius:10px;overflow:hidden;background:light-dark(#ebe7dc,#0f110c);touch-action:none}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+#tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:13px;display:none;white-space:nowrap;box-shadow:0 4px 14px #0003}
+.legend{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);margin-top:8px;flex-wrap:wrap}
+.legend i{display:block;height:12px;flex:1 1 200px;border-radius:3px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:600}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}@media(max-width:1100px){.two{grid-template-columns:minmax(0,1fr)}}
+.hist{position:relative;height:200px}.hist svg{position:absolute;inset:0;width:100%;height:100%}
+.note{font-size:13px;color:var(--mute)}.msg{font-size:14px;padding:8px 10px;border-radius:7px;background:light-dark(#fbf3dc,#2b2614);margin-top:8px}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.scroll{overflow-x:auto}
+#deere[hidden]{display:none}
+a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,#10170f)}
+</style>
+</head>
+<body>
+<header><h1>Field profit map</h1><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
+<div class="wrap">
+<aside>
+  <div class="card" id="deere" hidden>
+    <h2>John Deere Operations Center</h2>
+    <div id="jdBody" class="note">Checking connection…</div>
+  </div>
+  <div class="card">
+    <h2>Yield and rate files</h2>
+    <div class="drop" id="drop" tabindex="0" role="button">Drop files here or click to choose<br><span class="note">Ops Center shapefile export (.zip), GeoJSON, or CSV with latitude/longitude</span></div>
+    <input type="file" id="file" multiple accept=".zip,.json,.geojson,.csv,.txt" hidden>
+    <div id="layers"></div>
+    <div class="btns"><button id="demo">Load sample field</button><button id="clear">Clear all</button></div>
+  </div>
+  <div class="card">
+    <h2>Prices and costs</h2>
+    <div class="row"><span>Crop sale price ($/bu)</span><div class="money"><input type="number" step="0.01" id="cropPrice"></div></div>
+    <h3>Costs per acre</h3>
+    <div id="costs"></div>
+    <p class="note">A cost linked to a rate layer (seeding or as-applied) is priced spot by spot. The per-acre number is then used only where that layer has no data.</p>
+    <h3>Map grid</h3>
+    <div class="grid2">
+      <div><label for="cell">Cell size (ft)</label><input type="number" id="cell" min="15" max="400" step="5"></div>
+      <div><label for="minpts">Min points per cell</label><input type="number" id="minpts" min="1" max="50"></div>
+    </div>
+    <label><input type="checkbox" id="clean"> Remove yield outliers (beyond 3 std. dev.) and zeros</label>
+  </div>
+</aside>
+<main>
+  <div class="kpis" id="kpis"></div>
+  <div class="card">
+    <div class="mapbar">
+      <select id="fieldSel" aria-label="Field" style="max-width:280px"></select>
+      <div class="seg" role="group" aria-label="Map layer">
+        <button data-v="profit" aria-pressed="true">Profit</button><button data-v="yield" aria-pressed="false">Yield</button><button data-v="cost" aria-pressed="false">Cost</button>
+      </div>
+      <button id="fit">Fit</button>
+    </div>
+    <div class="fig" id="fig"><canvas id="cv"></canvas><div id="tip"></div></div>
+    <div class="legend" id="legend"></div>
+    <p class="note">Scroll or pinch to zoom, drag to pan. North is up.</p>
+  </div>
+  <div class="two">
+    <div class="card"><h2 id="zoneTitle">Profit zones</h2><div class="scroll"><table id="zones"></table></div><p class="note" id="zoneNote"></p></div>
+    <div class="card"><h2>Acres by profit per acre</h2><div class="hist"><svg id="hist"></svg></div></div>
+  </div>
+  <div class="card">
+    <h2>Export</h2>
+    <p class="note">Copy the grid as CSV (one row per cell, with lat/lon) or GeoJSON to bring into Ops Center, QGIS or a spreadsheet.</p>
+    <div class="btns"><button id="cpCsv">Copy CSV</button><button id="cpGeo">Copy GeoJSON</button><button id="dlCsv" hidden>Download CSV</button><button id="dlGeo" hidden>Download GeoJSON</button></div>
+    <div id="cpMsg" class="note"></div>
+  </div>
+</main>
+</div>
+<script src="vendor/shp.min.js"></script>
+<script src="vendor/papaparse.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt$=(v,d=0)=>(v<0?"−$":"$")+Math.abs(v).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
+const fmt=(v,d=1)=>v.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
+
+// ---------- state ----------
+const DEF={cropPrice:4.25,cell:60,minpts:2,clean:true,costs:[
+ {name:"Seed",perAc:115},{name:"Fertilizer",perAc:150},{name:"Chemicals",perAc:65},{name:"Fuel, repairs, machinery",perAc:90},
+ {name:"Land rent",perAc:250},{name:"Crop insurance",perAc:25},{name:"Drying, hauling, other",perAc:40}]};
+let S;try{S=Object.assign({},DEF,JSON.parse(localStorage.getItem("fpm-settings")||"{}"))}catch(e){S=Object.assign({},DEF)}
+const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}};
+let layers=[];   // {id,name,pts:[{lon,lat,p}],cols,role,col,cat,price,per,demo}
+let view="profit",result=null,lid=0;
+
+// ---------- parsing ----------
+function centroid(g){
+  if(!g)return null;const t=g.type,c=g.coordinates;
+  if(t==="Point")return c;
+  let pts=[];if(t==="MultiPoint"||t==="LineString")pts=c;else if(t==="Polygon")pts=c[0];
+  else if(t==="MultiPolygon")pts=c.flatMap(p=>p[0]);else if(t==="MultiLineString")pts=c.flat();
+  if(!pts.length)return null;let x=0,y=0;for(const p of pts){x+=p[0];y+=p[1]}return[x/pts.length,y/pts.length];
+}
+function fromFC(fc,name){
+  const pts=[];const cols=new Set();
+  for(const f of fc.features||[]){const c=centroid(f.geometry);if(!c||!isFinite(c[0])||!isFinite(c[1]))continue;
+    const p=f.properties||{};for(const k in p)cols.add(k);pts.push({lon:c[0],lat:c[1],p})}
+  return addLayer(name,pts,[...cols]);
+}
+function fromRows(rows,name){
+  const cols=Object.keys(rows[0]||{});
+  const la=cols.find(c=>/^(lat|latitude|y|lat_deg)$/i.test(c.trim()));const lo=cols.find(c=>/^(lon|lng|long|longitude|x|lon_deg)$/i.test(c.trim()));
+  if(!la||!lo)throw new Error(name+": no latitude/longitude columns found");
+  const pts=rows.map(r=>({lon:+r[lo],lat:+r[la],p:r})).filter(q=>isFinite(q.lon)&&isFinite(q.lat)&&(q.lon||q.lat));
+  return addLayer(name,pts,cols.filter(c=>c!==la&&c!==lo));
+}
+const numCols=(pts,cols)=>cols.filter(c=>{let n=0,k=0;for(let i=0;i<pts.length&&k<200;i+=Math.max(1,pts.length/200|0),k++){const v=parseFloat(pts[i].p[c]);if(isFinite(v))n++}return n>k*0.6});
+function guess(name,cols){
+  const s=(name+" "+cols.join(" ")).toLowerCase();
+  const y=cols.find(c=>/^vryieldvol$/i.test(c))||cols.find(c=>/dry.?yield|yld.?vol|yield.?dry/i.test(c))||cols.find(c=>/yield|yld/i.test(c)&&!/mass|wet/i.test(c));
+  if(y&&!/seed|plant|applic|apply|as.?appl/.test(name.toLowerCase()))return{role:"yield",col:y};
+  const r=cols.find(c=>/applied.?rate|appld.?rate|rt.?apd|vrapplrate|vrseedrat|seed.?rate|rate/i.test(c)&&!/target/i.test(c));
+  if(r){const seed=/seed|plant|vrseed/.test(s);return{role:"input",col:r,cat:seed?"Seed":/fert|nitro|nh3|uan|potash|phos|\bn\b|lime/.test(s)?"Fertilizer":/herb|fung|insect|chem|spray/.test(s)?"Chemicals":"Fertilizer"}}
+  return{role:y?"yield":"ignore",col:y||cols[0]};
+}
+function addLayer(name,pts,cols){
+  const nc=numCols(pts,cols);const g=guess(name,nc);
+  const L={id:++lid,name,pts,cols:nc,role:g.role,col:g.col,cat:g.cat||"Seed",price:0,per:1};
+  if(L.role==="input"){const m=meanOf(L);if(L.cat==="Seed"&&m>1000){L.per=1000;L.price=3.6}else{L.price=L.cat==="Fertilizer"?0.55:1}}
+  layers.push(L);return L;
+}
+const meanOf=L=>{let s=0,n=0;for(const q of L.pts){const v=parseFloat(q.p[L.col]);if(isFinite(v)){s+=v;n++}}return n?s/n:0};
+async function readFile(f){
+  const n=f.name.replace(/\.[^.]+$/,"");const ext=f.name.split(".").pop().toLowerCase();
+  if(ext==="zip")return readZip(await f.arrayBuffer(),n);
+  if(ext==="json"||ext==="geojson")return[fromFC(JSON.parse(await f.text()),n)];
+  if(ext==="csv"||ext==="txt"){const r=Papa.parse(await f.text(),{header:true,skipEmptyLines:true,dynamicTyping:false});return[fromRows(r.data,n)]}
+  if(ext==="xml"||ext==="bin")throw new Error(f.name+": ISOXML isn't read directly yet. In Ops Center, export the operation as a shapefile instead.");
+  throw new Error(f.name+": unsupported file type");
+}
+async function readZip(buf,n){
+  if(typeof shp==="undefined")throw new Error("The shapefile reader didn't load. Check your connection and reload.");
+  let r=await shp(buf);r=Array.isArray(r)?r:[r];
+  return r.map(fc=>fromFC(fc,fc.fileName?fc.fileName.split("/").pop():n));
+}
+async function handleFiles(files){
+  const errs=[];let ok=0;for(const f of files){try{await readFile(f);ok++}catch(e){errs.push(e.message||String(e))}}
+  if(ok)layers=layers.filter(l=>!l.demo);renderLayers();compute();if(errs.length)note(errs.join(" "));
+}
+function note(t){const d=document.createElement("div");d.className="msg";d.textContent=t;$("layers").prepend(d);setTimeout(()=>d.remove(),12000)}
+
+// ---------- layer UI ----------
+function renderLayers(){
+  const cats=S.costs.map(c=>c.name);
+  $("layers").innerHTML=layers.map(L=>`<div class="layer" data-id="${L.id}">
+   <b>${esc(L.name)}</b><span class="note">${L.pts.length.toLocaleString()} points</span>
+   <div class="grid2"><div><label>Use as</label><select data-k="role"><option value="yield"${L.role==="yield"?" selected":""}>Yield</option><option value="input"${L.role==="input"?" selected":""}>Rate layer (cost)</option><option value="ignore"${L.role==="ignore"?" selected":""}>Ignore</option></select></div>
+   <div><label>Column</label><select data-k="col">${L.cols.map(c=>`<option${c===L.col?" selected":""}>${esc(c)}</option>`).join("")}</select></div></div>
+   ${L.role==="input"?`<div class="grid2"><div><label>Cost line</label><select data-k="cat">${cats.map(c=>`<option${c===L.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></div>
+   <div><label>Avg rate</label><input type="text" readonly value="${fmt(meanOf(L),1)}"></div></div>
+   <div class="grid2"><div><label>Price $</label><div class="money"><input type="number" step="0.01" data-k="price" value="${L.price}"></div></div><div><label>per this many units</label><input type="number" data-k="per" value="${L.per}"></div></div>`:""}
+   <button data-del style="margin-top:8px">Remove</button></div>`).join("");
+}
+$("layers").addEventListener("change",e=>{const el=e.target,box=el.closest(".layer");if(!box)return;const L=layers.find(l=>l.id==box.dataset.id);const k=el.dataset.k;if(!k)return;
+  L[k]=(k==="price"||k==="per")?(+el.value||0):el.value;if(k==="per"&&L.per<=0)L.per=1;if(k==="role"||k==="cat")renderLayers();if(k==="role")fillFieldSel();compute()});
+$("layers").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;const id=e.target.closest(".layer").dataset.id;layers=layers.filter(l=>l.id!=id);renderLayers();fillFieldSel();compute()});
+
+function renderCosts(){
+  $("costs").innerHTML=S.costs.map((c,i)=>`<div class="row"><span>${esc(c.name)}</span><div class="money"><input type="number" step="1" data-i="${i}" value="${c.perAc}" aria-label="${esc(c.name)} per acre"></div></div>`).join("")
+   +`<div class="row" style="margin-top:8px"><input type="text" id="newCost" placeholder="Add a cost line"><button id="addCost">Add</button></div>`;
+}
+$("costs").addEventListener("input",e=>{const i=e.target.dataset.i;if(i==null)return;S.costs[i].perAc=+e.target.value||0;save();compute()});
+$("costs").addEventListener("click",e=>{if(e.target.id!=="addCost")return;const v=$("newCost").value.trim();if(!v)return;S.costs.push({name:v,perAc:0});save();renderCosts();renderLayers()});
+for(const k of ["cropPrice","cell","minpts"]){$(k).value=S[k];$(k).addEventListener("input",()=>{S[k]=+$(k).value||DEF[k];save();compute()})}
+$("clean").checked=S.clean;$("clean").addEventListener("change",()=>{S.clean=$("clean").checked;save();compute()});
+
+// ---------- compute ----------
+function fillFieldSel(){
+  const ys=layers.filter(l=>l.role==="yield");const cur=$("fieldSel").value;
+  $("fieldSel").innerHTML=ys.length?ys.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join(""):"<option>No yield layer yet</option>";
+  if(ys.some(l=>l.id==cur))$("fieldSel").value=cur;
+}
+function pickNewest(){const ys=layers.filter(l=>l.role==="yield");if(ys.length)$("fieldSel").value=ys[ys.length-1].id}
+$("fieldSel").addEventListener("change",()=>{compute();fitView()});
+function compute(){
+  const Y=layers.find(l=>l.id==$("fieldSel").value&&l.role==="yield");
+  if(!Y){result=null;draw();renderStats();return}
+  let vals=Y.pts.map(q=>({q,v:parseFloat(q.p[Y.col])})).filter(o=>isFinite(o.v));
+  if(S.clean){vals=vals.filter(o=>o.v>0);const m=vals.reduce((a,o)=>a+o.v,0)/vals.length;const sd=Math.sqrt(vals.reduce((a,o)=>a+(o.v-m)**2,0)/vals.length);vals=vals.filter(o=>Math.abs(o.v-m)<=3*sd)}
+  if(!vals.length){result=null;draw();renderStats();return}
+  let lat0=0,lon0=0;for(const o of vals){lat0+=o.q.lat;lon0+=o.q.lon}lat0/=vals.length;lon0/=vals.length;
+  const kx=111320*Math.cos(lat0*Math.PI/180),ky=110574,s=Math.max(5,S.cell*0.3048);
+  const key=q=>Math.floor((q.lon-lon0)*kx/s)+","+Math.floor((q.lat-lat0)*ky/s);
+  const cells=new Map();
+  for(const o of vals){const k=key(o.q);let c=cells.get(k);if(!c){c={k,y:0,n:0,r:{}};cells.set(k,c)}c.y+=o.v;c.n++}
+  for(const[k,c]of cells)if(c.n<S.minpts)cells.delete(k);
+  const inputs=layers.filter(l=>l.role==="input");const layerMean={};
+  for(const L of inputs){let sum=0,n=0;const acc=new Map();
+    for(const q of L.pts){const v=parseFloat(q.p[L.col]);if(!isFinite(v)||v<0)continue;const k=key(q);if(!cells.has(k))continue;let a=acc.get(k);if(!a){a=[0,0];acc.set(k,a)}a[0]+=v;a[1]++;sum+=v;n++}
+    for(const[k,a]of acc)cells.get(k).r[L.id]=a[0]/a[1];layerMean[L.id]=n?sum/n:null}
+  const byCat={};for(const L of inputs)if(layerMean[L.id]!=null)(byCat[L.cat]=byCat[L.cat]||[]).push(L);
+  const price=S.cropPrice,cellAc=s*s/4046.856,out=[];
+  for(const c of cells.values()){
+    const y=c.y/c.n;let cost=0;
+    for(const cl of S.costs){const ls=byCat[cl.name];if(!ls){cost+=cl.perAc;continue}
+      for(const L of ls){const r=c.r[L.id];cost+=r!=null?r*L.price/L.per:cl.perAc/ls.length}}
+    const [ix,iy]=c.k.split(",").map(Number);
+    out.push({ix,iy,y,cost,rev:y*price,profit:y*price-cost,n:c.n,
+      lon:lon0+(ix+0.5)*s/kx,lat:lat0+(iy+0.5)*s/ky,rates:Object.fromEntries(inputs.map(L=>[L.name,c.r[L.id]]))});
+  }
+  result={Y,cells:out,s,cellAc,kx,ky,lat0,lon0,linked:Object.keys(byCat)};
+  renderStats();draw();
+}
+const pct=(a,p)=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.max(0,Math.round(p*(s.length-1))))]};
+
+// ---------- colors ----------
+const DIV=["#a50026","#d73027","#f46d43","#fdae61","#fee08b","#d9ef8b","#a6d96a","#66bd63","#1a9850","#006837"];
+const SEQ=["#fff7bc","#fee391","#fec44f","#d9f0a3","#addd8e","#78c679","#41ab5d","#238443","#005a32"];
+const lerp=(pal,t)=>{t=Math.max(0,Math.min(1,t));const i=Math.min(pal.length-1,Math.floor(t*pal.length));return pal[i]};
+function scale(){
+  if(!result)return null;const c=result.cells;
+  if(view==="profit"){const m=Math.max(Math.abs(pct(c.map(d=>d.profit),.03)),Math.abs(pct(c.map(d=>d.profit),.97)),1);return{lo:-m,hi:m,f:d=>lerp(DIV,(d.profit+m)/(2*m)),pal:DIV,lab:"Profit $/ac",fmtv:v=>fmt$(v)}}
+  const key=view==="yield"?"y":"cost";const a=c.map(d=>d[key]);const lo=pct(a,.03),hi=Math.max(pct(a,.97),lo+1);
+  const pal=view==="yield"?SEQ:[...DIV].reverse();
+  return{lo,hi,f:d=>lerp(pal,(d[key]-lo)/(hi-lo)),pal,lab:view==="yield"?"Yield bu/ac":"Cost $/ac",fmtv:v=>view==="yield"?fmt(v,0):fmt$(v)};
+}
+
+// ---------- map ----------
+const cv=$("cv"),ctx=cv.getContext("2d");let T={x:0,y:0,k:1};
+function fitView(){if(!result||!result.cells.length)return;const W=cv.clientWidth,H=cv.clientHeight;let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const d of result.cells){x0=Math.min(x0,d.ix);x1=Math.max(x1,d.ix+1);y0=Math.min(y0,d.iy);y1=Math.max(y1,d.iy+1)}
+  const k=Math.min((W-30)/(x1-x0),(H-30)/(y1-y0));T={k,x:W/2-k*(x0+x1)/2,y:H/2+k*(y0+y1)/2};draw()}
+function draw(){
+  const W=cv.clientWidth,H=cv.clientHeight,dpr=devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const sc=scale();renderLegend(sc);
+  if(!result){ctx.fillStyle=getComputedStyle(document.body).color;ctx.globalAlpha=.6;ctx.font="15px Public Sans, sans-serif";ctx.textAlign="center";ctx.fillText("Load a yield file or the sample field to see the map",W/2,H/2);ctx.globalAlpha=1;return}
+  const k=T.k,pad=k>6?0.4:0;
+  for(const d of result.cells){ctx.fillStyle=sc.f(d);ctx.fillRect(T.x+d.ix*k,T.y-(d.iy+1)*k,k-pad+0.5,k-pad+0.5)}
+  // scale bar
+  const ft=[100,250,500,1000,2500,5280].find(f=>f*0.3048/result.s*k>70)||5280;const px=ft*0.3048/result.s*k;
+  ctx.fillStyle=getComputedStyle(document.body).color;ctx.fillRect(14,H-18,px,3);ctx.font="12px Public Sans, sans-serif";ctx.textAlign="left";ctx.fillText(ft===5280?"1 mile":ft+" ft",14,H-24);
+}
+function renderLegend(sc){
+  if(!sc){$("legend").innerHTML="";return}
+  $("legend").innerHTML=`<span>${esc(sc.lab)}</span><span>${esc(sc.fmtv(sc.lo))}</span><i style="background:linear-gradient(90deg,${sc.pal.join(",")})"></i><span>${esc(sc.fmtv(sc.hi))}${view==="profit"?"":""}</span>${view==="profit"?'<span>(yellow ≈ break-even)</span>':""}`;
+}
+const cellAt=(mx,my)=>{if(!result)return null;const ix=Math.floor((mx-T.x)/T.k),iy=Math.floor((T.y-my)/T.k);return result.cells.find(d=>d.ix===ix&&d.iy===iy)};
+let drag=null;const ptrs=new Map();
+cv.addEventListener("pointerdown",e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.offsetX,e.offsetY]);drag={x:e.offsetX,y:e.offsetY,tx:T.x,ty:T.y}});
+cv.addEventListener("pointermove",e=>{
+  if(ptrs.has(e.pointerId)){const prev=ptrs.get(e.pointerId);ptrs.set(e.pointerId,[e.offsetX,e.offsetY]);
+    if(ptrs.size===2){const[a,b]=[...ptrs.values()];const o=[...ptrs.entries()].find(([id])=>id!==e.pointerId)[1];
+      const d0=Math.hypot(prev[0]-o[0],prev[1]-o[1]),d1=Math.hypot(a[0]-b[0],a[1]-b[1]);if(d0>0)zoom(d1/d0,(a[0]+b[0])/2,(a[1]+b[1])/2);return}
+    if(drag){T.x=drag.tx+e.offsetX-drag.x;T.y=drag.ty+e.offsetY-drag.y;draw()}}
+  const d=cellAt(e.offsetX,e.offsetY),tip=$("tip");
+  if(!d||ptrs.size){tip.style.display="none";return}
+  const rates=Object.entries(d.rates).filter(([,v])=>v!=null).map(([n,v])=>`<br>${esc(n)}: ${fmt(v,1)}`).join("");
+  tip.innerHTML=`<b class="${d.profit<0?"neg":"pos"}">${fmt$(d.profit)}/ac profit</b><br>Yield ${fmt(d.y,1)} bu/ac<br>Revenue ${fmt$(d.rev)}/ac · Cost ${fmt$(d.cost)}/ac${rates}`;
+  tip.style.display="block";const W=cv.clientWidth;tip.style.left=Math.min(e.offsetX+14,W-tip.offsetWidth-6)+"px";tip.style.top=Math.max(4,e.offsetY-tip.offsetHeight-10)+"px"});
+const end=e=>{ptrs.delete(e.pointerId);drag=ptrs.size===1?{x:[...ptrs.values()][0][0],y:[...ptrs.values()][0][1],tx:T.x,ty:T.y}:null};
+cv.addEventListener("pointerup",end);cv.addEventListener("pointercancel",end);cv.addEventListener("pointerleave",()=>$("tip").style.display="none");
+function zoom(f,cx,cy){T.x=cx-(cx-T.x)*f;T.y=cy-(cy-T.y)*f;T.k*=f;draw()}
+cv.addEventListener("wheel",e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*0.0015),e.offsetX,e.offsetY)},{passive:false});
+$("fit").onclick=fitView;
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{view=b.dataset.v;document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));draw()});
+const fig_ro=new ResizeObserver(()=>{if(result&&T.k===1)fitView();else draw()});fig_ro.observe($("fig"));
+
+// ---------- stats ----------
+function renderStats(){
+  if(!result||!result.cells.length){$("kpis").innerHTML=`<div class="kpi"><small>Status</small><strong>No data</strong></div>`;$("zones").innerHTML="";$("hist").innerHTML="";$("zoneNote").textContent="";return}
+  const c=result.cells,ac=result.cellAc,A=c.length*ac,avg=k=>c.reduce((a,d)=>a+d[k],0)/c.length;
+  const P=avg("profit"),Yv=avg("y"),C=avg("cost"),lossAc=c.filter(d=>d.profit<0).length*ac;
+  const be=S.cropPrice>0?C/S.cropPrice:0;
+  $("headSub").textContent=`${result.Y.name}: ${fmt$(P)}/ac average, ${Math.round(lossAc/A*100)}% of acres losing money at ${fmt$(S.cropPrice,2)}/bu.`;
+  const K=[["Mapped acres",fmt(A,1)],["Avg yield",fmt(Yv,1)+" bu"],["Avg cost",fmt$(C)+"/ac"],["Avg profit",fmt$(P)+"/ac",P],["Field total",fmt$(P*A),P],["Acres losing money",fmt(lossAc,1)+" ac"],["Break-even yield",fmt(be,1)+" bu"]];
+  $("kpis").innerHTML=K.map(([l,v,s])=>`<div class="kpi"><small>${l}</small><strong class="${s==null?"":s<0?"neg":"pos"}">${esc(v)}</strong></div>`).join("");
+  // zones: quintiles of profit
+  const sorted=[...c].sort((a,b)=>a.profit-b.profit),names=["Bottom 20%","Low","Middle","High","Top 20%"],sc=scale();
+  const rows=names.map((n,i)=>{const g=sorted.slice(Math.floor(i*sorted.length/5),Math.floor((i+1)*sorted.length/5));if(!g.length)return"";const m=k=>g.reduce((a,d)=>a+d[k],0)/g.length;
+    const p=m("profit");return`<tr><td><span class="sw" style="background:${sc&&view==="profit"?sc.f({profit:p}):lerp(DIV,i/4)}"></span>${n}</td><td>${fmt(g.length*ac,1)}</td><td>${fmt(m("y"),1)}</td><td>${fmt$(m("cost"))}</td><td class="${p<0?"neg":"pos"}">${fmt$(p)}</td></tr>`}).reverse().join("");
+  $("zones").innerHTML=`<thead><tr><th>Zone</th><th>Acres</th><th>Yield</th><th>Cost/ac</th><th>Profit/ac</th></tr></thead><tbody>${rows}</tbody>`;
+  $("zoneNote").textContent=result.linked.length?`Spot-by-spot costs from rate layers: ${result.linked.join(", ")}. Other costs are flat per acre.`:"All costs are flat per acre. Add a seeding or as-applied file to price inputs spot by spot.";
+  drawHist();
+}
+function drawHist(){
+  const s=$("hist"),W=s.clientWidth,H=s.clientHeight;if(!result||!W)return;const c=result.cells,ac=result.cellAc;
+  const lo=pct(c.map(d=>d.profit),.01),hi=pct(c.map(d=>d.profit),.99);const nb=Math.max(8,Math.min(30,W/22|0)),bw=(hi-lo)/nb||1;
+  const bins=Array(nb).fill(0);for(const d of c){bins[Math.max(0,Math.min(nb-1,Math.floor((d.profit-lo)/bw)))]+=ac}
+  const mx=Math.max(...bins,1),sc=scale(),pl=8,pb=22,bwpx=(W-pl*2)/nb;const m=Math.max(Math.abs(lo),Math.abs(hi));
+  const bars=bins.map((v,i)=>{const h=(H-pb-8)*v/mx,mid=lo+(i+.5)*bw;return`<rect x="${pl+i*bwpx+1}" y="${H-pb-h}" width="${Math.max(1,bwpx-2)}" height="${h}" fill="${lerp(DIV,(mid+m)/(2*m))}"><title>${fmt$(lo+i*bw)} to ${fmt$(lo+(i+1)*bw)}: ${fmt(v,1)} ac</title></rect>`}).join("");
+  const zx=lo<0&&hi>0?pl+(0-lo)/bw*bwpx:null;const col=getComputedStyle(document.body).color;
+  s.innerHTML=bars+(zx?`<line x1="${zx}" x2="${zx}" y1="4" y2="${H-pb}" stroke="${col}" stroke-dasharray="3 3"/><text x="${zx+4}" y="14" font-size="12" fill="${col}">break-even</text>`:"")
+   +`<text x="${pl}" y="${H-5}" font-size="12" fill="${col}">${esc(fmt$(lo))}/ac</text><text x="${W-pl}" y="${H-5}" font-size="12" text-anchor="end" fill="${col}">${esc(fmt$(hi))}/ac</text>`;
+}
+const hist_ro=new ResizeObserver(drawHist);hist_ro.observe($("hist"));
+
+// ---------- export ----------
+function toCSV(){if(!result)return"";const names=layers.filter(l=>l.role==="input").map(l=>l.name);
+  return["lat,lon,yield_bu_ac,revenue_ac,cost_ac,profit_ac"+names.map(n=>","+JSON.stringify(n+" rate")).join(""),...result.cells.map(d=>[d.lat.toFixed(7),d.lon.toFixed(7),d.y.toFixed(1),d.rev.toFixed(2),d.cost.toFixed(2),d.profit.toFixed(2),...names.map(n=>d.rates[n]!=null?d.rates[n].toFixed(2):"")].join(","))].join("\n")}
+function toGeo(){if(!result)return"";const{s,kx,ky,lat0,lon0}=result;return JSON.stringify({type:"FeatureCollection",features:result.cells.map(d=>{const x0=lon0+d.ix*s/kx,x1=lon0+(d.ix+1)*s/kx,y0=lat0+d.iy*s/ky,y1=lat0+(d.iy+1)*s/ky;
+  return{type:"Feature",properties:{yield:+d.y.toFixed(1),cost:+d.cost.toFixed(2),revenue:+d.rev.toFixed(2),profit:+d.profit.toFixed(2)},geometry:{type:"Polygon",coordinates:[[[x0,y0],[x1,y0],[x1,y1],[x0,y1],[x0,y0]].map(p=>[+p[0].toFixed(7),+p[1].toFixed(7)])]}}})})}
+async function copy(t,what){try{await navigator.clipboard.writeText(t);$("cpMsg").textContent=`${what} copied (${result.cells.length.toLocaleString()} cells).`}catch(e){$("cpMsg").textContent="Your browser blocked copying here."}}
+$("cpCsv").onclick=()=>result&&copy(toCSV(),"CSV");$("cpGeo").onclick=()=>result&&copy(toGeo(),"GeoJSON");
+function dl(t,n,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type}));a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+$("dlCsv").onclick=()=>result&&dl(toCSV(),result.Y.name+"-profit.csv","text/csv");$("dlGeo").onclick=()=>result&&dl(toGeo(),result.Y.name+"-profit.geojson","application/geo+json");
+
+// ---------- sample field ----------
+function demo(){
+  layers=layers.filter(l=>!l.demo);const lat0=41.88,lon0=-93.62,kx=111320*Math.cos(lat0*Math.PI/180),ky=110574;let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const Wm=800,Hm=800,yp=[],sp=[],fp=[];
+  for(let x=0;x<Wm;x+=4.5)for(let y=0;y<Hm;y+=9){
+    const lon=lon0+x/kx,lat=lat0+y/ky;const wet=Math.exp(-(((x-560)/120)**2+((y-250)/90)**2));const knob=Math.exp(-(((x-180)/160)**2+((y-620)/140)**2));
+    const edge=Math.min(x,y,Wm-x,Hm-y)<25?0.75:1;const rate=x<400?34000:x<600?30000:36000;
+    let yl=(205+25*Math.sin(y/140)+18*Math.cos(x/170)-120*wet-55*knob+(rate-32000)/400)*edge+rnd()*24-12;if(rnd()<0.004)yl=rnd()*400;
+    yp.push({lon,lat,p:{VRYIELDVOL:yl.toFixed(1),Moisture:(16+rnd()*3).toFixed(1)}});
+    if(y%18===0){sp.push({lon,lat,p:{AppliedRate:(rate+rnd()*800-400).toFixed(0)}});fp.push({lon,lat,p:{AppliedRate:(knob>.4?140:wet>.4?120:180)+(rnd()*6-3)}})}}
+  const a=addLayer("Sample field 2025 harvest",yp,["VRYIELDVOL","Moisture"]);a.demo=true;
+  const b=addLayer("Sample field 2025 seeding",sp,["AppliedRate"]);Object.assign(b,{demo:true,role:"input",col:"AppliedRate",cat:"Seed",price:3.6,per:1000});
+  const c=addLayer("Sample field 2025 nitrogen as-applied (lb N)",fp,["AppliedRate"]);Object.assign(c,{demo:true,role:"input",col:"AppliedRate",cat:"Fertilizer",price:0.62,per:1});
+  renderLayers();fillFieldSel();$("fieldSel").value=a.id;compute();fitView();
+}
+$("demo").onclick=demo;$("clear").onclick=()=>{layers=[];renderLayers();fillFieldSel();compute()};
+
+// ---------- file input ----------
+const drop=$("drop");drop.onclick=()=>$("file").click();drop.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("file").click()}};
+$("file").onchange=async()=>{await handleFiles([...$("file").files]);$("file").value="";fillFieldSel();pickNewest();compute();fitView()};
+drop.ondragover=e=>{e.preventDefault();drop.classList.add("on")};drop.ondragleave=()=>drop.classList.remove("on");
+drop.ondrop=async e=>{e.preventDefault();drop.classList.remove("on");await handleFiles([...e.dataTransfer.files]);fillFieldSel();pickNewest();compute();fitView()};
+
+// ---------- John Deere (only when served by the companion server) ----------
+async function api(p,o){const r=await fetch(p,o);if(r.status===401)throw Object.assign(new Error("Not signed in"),{auth:true});if(!r.ok)throw new Error((await r.text())||r.statusText);return r}
+const jd={org:null,field:null};
+async function jdInit(){
+  let st;try{st=await (await fetch("/api/deere/status")).json()}catch(e){return}
+  $("deere").hidden=false;$("dlCsv").hidden=$("dlGeo").hidden=false;const B=$("jdBody");
+  if(!st.configured){B.innerHTML="The server is running, but no John Deere developer app is set up yet. Add DEERE_CLIENT_ID and DEERE_CLIENT_SECRET (see README).";return}
+  if(!st.connected){B.innerHTML=`<p>Sign in to pull fields and harvest data straight from your Ops Center account.</p><a href="/auth/login"><button class="pri">Connect John Deere</button></a><p class="note">Using ${esc(st.env)}.</p>`;return}
+  B.innerHTML=`<label for="jdOrg">Organization</label><select id="jdOrg"></select><div id="jdConn"></div>
+   <label for="jdField">Field</label><select id="jdField"></select>
+   <label for="jdSeason">Crop season</label><select id="jdSeason">${Array.from({length:8},(_,i)=>new Date().getFullYear()-i).map(y=>`<option>${y}</option>`).join("")}</select>
+   <div id="jdOps" class="note" style="margin-top:8px"></div><div class="btns"><a href="/auth/logout"><button>Disconnect</button></a></div>`;
+  try{const orgs=await (await api("/api/deere/orgs")).json();
+    $("jdOrg").innerHTML=orgs.map(o=>`<option value="${esc(o.id)}" data-c="${esc(o.connectUrl||"")}">${esc(o.name)}</option>`).join("");
+    $("jdOrg").onchange=jdOrg;$("jdField").onchange=jdOps;$("jdSeason").onchange=jdOps;if(orgs.length)jdOrg();else $("jdOps").textContent="No organizations found on this account.";
+  }catch(e){B.innerHTML=`<p class="msg">${esc(e.message)}</p><a href="/auth/login"><button class="pri">Reconnect</button></a>`}
+}
+async function jdOrg(){const o=$("jdOrg").selectedOptions[0];const c=o.dataset.c;
+  $("jdConn").innerHTML=c?`<p class="msg">This app needs permission to read this organization. <a href="${esc(c)}">Grant access in Ops Center</a>, then come back.</p>`:"";
+  $("jdField").innerHTML="<option>Loading…</option>";
+  try{const f=await (await api("/api/deere/fields?org="+encodeURIComponent(o.value))).json();
+    $("jdField").innerHTML=f.sort((a,b)=>a.name.localeCompare(b.name)).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")||"<option value=''>No fields</option>";jdOps()}
+  catch(e){$("jdField").innerHTML="<option value=''>Couldn't load fields</option>";$("jdOps").textContent=e.message}}
+async function jdOps(){const org=$("jdOrg").value,field=$("jdField").value,season=$("jdSeason").value;if(!field)return;$("jdOps").textContent="Loading operations…";
+  try{const ops=await (await api(`/api/deere/operations?org=${encodeURIComponent(org)}&field=${encodeURIComponent(field)}&season=${season}`)).json();
+    if(!ops.length){$("jdOps").textContent="No harvest, seeding or application operations for this field and season.";return}
+    const fname=$("jdField").selectedOptions[0].textContent;
+    $("jdOps").innerHTML=ops.map(o=>`<div class="layer"><b>${esc(o.type)}${o.crop?" · "+esc(o.crop):""}</b><span class="note">${esc((o.start||"").slice(0,10))}${o.products?" · "+esc(o.products):""}</span><br><button data-op="${esc(o.id)}" data-n="${esc(fname+" "+season+" "+o.type+(o.products?" "+o.products:""))}">Load into map</button></div>`).join("");
+    $("jdOps").querySelectorAll("button[data-op]").forEach(b=>b.onclick=()=>jdLoad(b))}
+  catch(e){$("jdOps").textContent=e.message}}
+async function jdLoad(b){b.disabled=true;const t0=Date.now();
+  try{for(;;){b.textContent=`Preparing file in Ops Center… ${Math.round((Date.now()-t0)/1000)}s`;const r=await api("/api/deere/fieldops/"+encodeURIComponent(b.dataset.op));
+      if(r.status===202){if(Date.now()-t0>300000)throw new Error("Ops Center is still preparing this file. Try again in a few minutes.");await new Promise(z=>setTimeout(z,4000));continue}
+      const ls=await readZip(await r.arrayBuffer(),b.dataset.n);for(const L of ls)L.name=b.dataset.n+(ls.length>1?" ("+L.name+")":"");layers=layers.filter(l=>!l.demo);break}
+    b.textContent="Loaded";renderLayers();fillFieldSel();pickNewest();compute();fitView()}
+  catch(e){b.textContent="Try again";b.disabled=false;note(e.message)}}
+
+renderCosts();renderLayers();fillFieldSel();
+jdInit();
+if(!layers.length)demo();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+# Field Profit Map
+
+Turns yield data into per-field profit maps. You enter your crop price and input costs; the app grids each field
+(60 ft cells by default) and colors every spot from money-losing (red) to most profitable (green), with a zone table,
+an acres-by-profit histogram, and CSV/GeoJSON export.
+
+- **Yield:** Ops Center shapefile exports (.zip), GeoJSON, or CSV with lat/lon. The `VRYIELDVOL` (dry yield, bu/ac)
+  column is picked automatically; any column can be chosen.
+- **Spot-by-spot costs:** load seeding or as-applied files as "rate layers", link each to a cost line (Seed,
+  Fertilizer, ...) and give a price per unit (e.g. $3.60 per 1,000 seeds, $0.62 per lb N). Every other cost stays a flat $/ac.
+- **John Deere Operations Center:** when run with `server.js`, a "Connect John Deere" button signs you in with your
+  Deere account (OAuth), lists organizations, fields and each season's harvest/seeding/application operations, and
+  pulls the shapefile for an operation straight into the map.
+
+Prices and costs are saved in your browser. Yield data stays in your browser and is never stored on the server.
+
+## Run it
+
+Requires Node.js 18 or newer. No packages to install.
+
+```
+node server.js            # then open http://localhost:3000
+```
+
+Without Deere credentials the app still works with file uploads.
+
+## Connect to John Deere Operations Center
+
+1. Sign in at https://developer.deere.com with your John Deere account and create an application.
+2. In the app's settings add the redirect URI: `<BASE_URL>/auth/callback`
+   (for local use `http://localhost:3000/auth/callback`).
+3. Request the scopes `ag1 ag2 ag3 offline_access` (read fields, read/write ag data, stay signed in).
+4. Set these environment variables wherever the server runs (never commit them):
+
+| Variable | Value |
+| --- | --- |
+| `DEERE_CLIENT_ID` | Application ID from developer.deere.com |
+| `DEERE_CLIENT_SECRET` | Application secret |
+| `BASE_URL` | Public URL of the app, e.g. `https://field-profit.onrender.com` |
+| `DEERE_API_BASE` | Defaults to `https://sandboxapi.deere.com/platform`. After Deere approves your app for production, set it to the production host shown for your app on developer.deere.com, e.g. `https://partnerapi.deere.com/platform`. |
+
+5. Start the server, click **Connect John Deere**, sign in, and if an organization shows "Grant access in Ops Center",
+   follow that link once to let the app read that organization's data.
+
+New Deere apps start in **sandbox**, which only sees sandbox test organizations. To read your real farm data,
+request production access for the app on developer.deere.com (for an app used only on your own organization this is
+usually a short form).
+
+## Host it
+
+Any Node host works. On Render: New > Web Service > point it at this folder's repo, build command none,
+start command `node server.js`, add the environment variables above, and set `BASE_URL` to the Render URL.
+Sign-in sessions are kept in memory, so after a restart you just click Connect again.
+
+## How profit is calculated
+
+For each grid cell: `profit/ac = avg yield × crop price − Σ costs`, where each cost is either the flat $/ac or,
+when a rate layer is linked, `avg applied rate in that cell × price ÷ units`. Cells a rate layer doesn't cover fall
+back to the flat $/ac. "Remove yield outliers" drops zero yields and points more than 3 standard deviations from the
+field mean (end rows, turns, sensor spikes). Acres are counted from mapped cells, so they approximate harvested area.
+
+ISOXML (TASKDATA) isn't read directly; export the operation from Ops Center as a shapefile instead, or use the
+Deere connection, which downloads shapefiles automatically.
