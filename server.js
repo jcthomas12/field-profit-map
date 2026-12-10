@@ -196,4 +196,4 @@ http.createServer(async (req, res) => {
     console.error(e);
     send(res, e.code === 401 ? 401 : e.code === 403 ? 403 : 500, e.message || "Server error", "text/plain");
   }
-}).listen(PORT, () => console.log(`Field Profit Map on ${BASE_URL} (Deere API: ${API}, configured: ${!!(CLIENT_ID && CLIENT_SECRET)})`));
+}).listen(PORT, "0.0.0.0", () => console.log(`Field Profit Map on ${BASE_URL} (Deere API: ${API}, configured: ${!!(CLIENT_ID && CLIENT_SECRET)})`));
