@@ -390,11 +390,11 @@ async function jdInit(){
   }catch(e){B.innerHTML=`<p class="msg">${esc(e.message)}</p><a href="/auth/login"><button class="pri">Reconnect</button></a>`}
 }
 async function jdOrg(){const o=$("jdOrg").selectedOptions[0];const c=o.dataset.c;
-  $("jdConn").innerHTML=c?`<p class="msg">This app needs permission to read this organization. <a href="${esc(c)}">Grant access in Ops Center</a>, then come back.</p>`:"";
+  const conn=()=>{$("jdConn").innerHTML=`<p class="msg">This app needs permission to read this organization. ${c?`<a href="${esc(c)}">Grant access in Ops Center</a>, then come back.`:"Grant access to it in Ops Center, then reload."}</p>`};$("jdConn").innerHTML="";
   $("jdField").innerHTML="<option>Loading…</option>";
   try{const f=await (await api("/api/deere/fields?org="+encodeURIComponent(o.value))).json();
     $("jdField").innerHTML=f.sort((a,b)=>a.name.localeCompare(b.name)).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")||"<option value=''>No fields</option>";jdOps()}
-  catch(e){$("jdField").innerHTML="<option value=''>Couldn't load fields</option>";$("jdOps").textContent=e.message}}
+  catch(e){$("jdField").innerHTML="<option value=''>Couldn't load fields</option>";$("jdOps").textContent=e.message;if(/refused|403/.test(e.message))conn()}}
 async function jdOps(){const org=$("jdOrg").value,field=$("jdField").value,season=$("jdSeason").value;if(!field)return;$("jdOps").textContent="Loading operations…";
   try{const ops=await (await api(`/api/deere/operations?org=${encodeURIComponent(org)}&field=${encodeURIComponent(field)}&season=${season}`)).json();
     if(!ops.length){$("jdOps").textContent="No harvest, seeding or application operations for this field and season.";return}

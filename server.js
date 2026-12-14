@@ -132,7 +132,8 @@ const routes = {
     const orgs = await deereAll(s, "/organizations");
     send(res, 200, orgs.map(o => {
       // Orgs that haven't granted this app access carry a "connections" link to Deere's org-selection page.
-      const c = link(o, "connections"); // present only when the org has NOT granted access yet ("manage_connection" means it has)
+      console.log(`org ${o.id} links: ${(o.links || []).map(l => l.rel).join(", ")}`);
+      const c = link(o, "connections") || link(o, "manage_connection");
       return { id: o.id, name: o.name, connectUrl: c ? `${c}${c.includes("?") ? "&" : "?"}redirect_uri=${encodeURIComponent(BASE_URL + "/")}` : null };
     }));
   },
@@ -171,7 +172,7 @@ const routes = {
     const errors = [];
     for (const i of order) {
       const q = new URLSearchParams(variants[i]).toString();
-      const r = await deere(s, `/fieldOps/${encodeURIComponent(id)}${q ? "?" + q : ""}`, { headers: { Accept: "application/zip" } });
+      const r = await deere(s, `/fieldOps/${encodeURIComponent(id)}${q ? "?" + q : ""}`);
       console.log(`fieldOps ${id} [${q || "default"}] -> ${r.status} ${r.headers.get("content-type") || ""}`);
       if (r.status === 401) return send(res, 401, "Not signed in", "text/plain");
       if (r.status === 202) { s.exportPick[id] = i; return send(res, 202, { status: "processing" }); }
@@ -179,7 +180,7 @@ const routes = {
       if (r.status >= 300 && r.status < 400) {
         const loc = new URL(r.headers.get("location"), API);
         // Deere-hosted links need the sign-in token; pre-signed storage links must not get it.
-        file = /(^|\.)deere\.com$/.test(loc.hostname) ? await deere(s, loc.href, { headers: { Accept: "application/zip" }, redirect: "follow" }) : await fetch(loc);
+        file = /(^|\.)deere\.com$/.test(loc.hostname) ? await deere(s, loc.href, { headers: { Accept: "application/zip, application/octet-stream, */*" }, redirect: "follow" }) : await fetch(loc);
         console.log(`  download ${loc.hostname} -> ${file.status} ${file.headers.get("content-type") || ""}`);
         if (file.status === 202) { s.exportPick[id] = i; return send(res, 202, { status: "processing" }); }
       }
