@@ -153,6 +153,10 @@ const DEF={cell:60,minpts:2,clean:true,tab:"corn",crops:{
 let S;try{S=Object.assign({},DEF,JSON.parse(localStorage.getItem("fpm-settings")||"{}"))}catch(e){S=Object.assign({},DEF)}
 if(S.costs){S.crops=structuredClone(DEF.crops);S.crops.corn={price:S.cropPrice||4.25,costs:S.costs};delete S.costs;delete S.cropPrice}
 S.crops=Object.assign(structuredClone(DEF.crops),S.crops);if(!Array.isArray(S.prods))S.prods=[];
+// Price lists added once to saved data; products already listed by the same name are left as the user set them.
+const BIDS=[{id:"dmg-2026-12-07",items:[["Urea 46-0-0",585],["MAP 11-52-0",990],["AMS 21-0-0-24",590],["Tiger 90 0-0-0-90",1250],["Potash 0-0-60",495],["40 Rock",990]].map(([name,t])=>({name,cat:"Fertilizer",price:t,per:2000,unit:"lb (DMG bid 12/7/2026, $"+t+"/ton)"})).concat([{name:"Zinc Sulfate",cat:"Fertilizer",price:1.05,per:1,unit:"lb (DMG bid 12/7/2026)"}])}];
+S.bids=S.bids||[];for(const B of BIDS)if(!S.bids.includes(B.id)){for(const it of B.items)if(!S.prods.some(p=>p.name.trim().toLowerCase()===it.name.toLowerCase()))S.prods.push(it);S.bids.push(B.id)}
+try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
 const P=()=>S.crops[S.tab]||S.crops.corn;
 const cropOf=name=>/corn|maize/i.test(name)?"corn":/soy|bean/i.test(name)?"soy":"other";
 const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}};
@@ -263,7 +267,13 @@ $("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]
 $("prodRows").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;S.prods.splice(+e.target.closest("tr").dataset.i,1);save();renderProds()});
 $("addProd").onclick=()=>{S.prods.push({name:"",cat:"Seed",price:0,per:1,unit:""});save();renderProds();$("prodRows").querySelector("tr:last-child input").focus()};
 // A rate layer whose name mentions a listed product takes that product's price.
-function applyProds(){let hit=false;for(const L of layers){if(L.role!=="input")continue;const p=S.prods.find(p=>p.name.trim().length>1&&L.name.toLowerCase().includes(p.name.trim().toLowerCase()));
+const rxEsc=t=>t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+// Matches "Urea 46-0-0" to an operation named "46-0-0 Urea" or "Urea": by analysis code, by full name, or by the words before the code.
+function prodMatch(p,name){const n=name.toLowerCase(),pn=p.name.trim().toLowerCase();if(pn.length<2)return false;
+  const word=t=>t.length>=3&&new RegExp("(^|[^a-z0-9])"+rxEsc(t)+"($|[^a-z0-9])").test(n);
+  const code=pn.match(/\d+(?:-\d+){2,3}/);if(code&&new RegExp("(^|[^\\d-])"+rxEsc(code[0])+"($|[^\\d-])").test(n))return true;
+  return word(pn)||(code&&word(pn.replace(code[0],"").trim()))}
+function applyProds(){let hit=false;for(const L of layers){if(L.role!=="input")continue;const p=S.prods.find(p=>prodMatch(p,L.name));
   if(p){Object.assign(L,{cat:p.cat,price:p.price,per:p.per||1,prod:p.name});hit=true}}if(hit)renderLayers()}
 function route(){const inp=location.hash==="#inputs";$("inputsPage").hidden=!inp;$("mapPage").hidden=inp;
   $("navMap").toggleAttribute("aria-current",!inp);$("navInputs").toggleAttribute("aria-current",inp);if(inp){$("navInputs").setAttribute("aria-current","page");document.activeElement?.blur?.();renderCosts();renderProds()}else{$("navMap").setAttribute("aria-current","page");setTimeout(()=>{fitView();drawHist()},0)}}
