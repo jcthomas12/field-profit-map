@@ -399,15 +399,20 @@ async function jdOps(){const org=$("jdOrg").value,field=$("jdField").value,seaso
   try{const ops=await (await api(`/api/deere/operations?org=${encodeURIComponent(org)}&field=${encodeURIComponent(field)}&season=${season}`)).json();
     if(!ops.length){$("jdOps").textContent="No harvest, seeding or application operations for this field and season.";return}
     const fname=$("jdField").selectedOptions[0].textContent;
-    $("jdOps").innerHTML=ops.map(o=>`<div class="layer"><b>${esc(o.type)}${o.crop?" · "+esc(o.crop):""}</b><span class="note">${esc((o.start||"").slice(0,10))}${o.products?" · "+esc(o.products):""}</span><br><button data-op="${esc(o.id)}" data-n="${esc(fname+" "+season+" "+o.type+(o.products?" "+o.products:""))}">Load into map</button></div>`).join("");
+    $("jdOps").innerHTML=ops.map(o=>`<div class="layer"><b>${esc(o.type)}${o.crop?" · "+esc(o.crop):""}</b><span class="note">${esc((o.start||"").slice(0,10))}${o.products?" · "+esc(o.products):""}</span><br><button data-op="${esc(o.id)}" data-n="${esc(fname+" "+season+" "+o.type+(o.products?" "+o.products:""))}">Load into map</button><div class="note" data-err></div></div>`).join("");
     $("jdOps").querySelectorAll("button[data-op]").forEach(b=>b.onclick=()=>jdLoad(b))}
   catch(e){$("jdOps").textContent=e.message}}
 async function jdLoad(b){b.disabled=true;const t0=Date.now();
   try{for(;;){b.textContent=`Preparing file in Ops Center… ${Math.round((Date.now()-t0)/1000)}s`;const r=await api("/api/deere/fieldops/"+encodeURIComponent(b.dataset.op));
       if(r.status===202){if(Date.now()-t0>300000)throw new Error("Ops Center is still preparing this file. Try again in a few minutes.");await new Promise(z=>setTimeout(z,4000));continue}
-      const ls=await readZip(await r.arrayBuffer(),b.dataset.n);for(const L of ls)L.name=b.dataset.n+(ls.length>1?" ("+L.name+")":"");layers=layers.filter(l=>!l.demo);break}
-    b.textContent="Loaded";renderLayers();fillFieldSel();pickNewest();compute();fitView()}
-  catch(e){b.textContent="Try again";b.disabled=false;note(e.message)}}
+      let ls;try{ls=await readZip(await r.arrayBuffer(),b.dataset.n)}catch(e){throw new Error("The file came back from John Deere but couldn't be read: "+(e.message||e))}
+      if(!ls.length||!ls.some(L=>L.pts.length))throw new Error("The file from John Deere had no mapped points in it.");
+      for(const L of ls)L.name=b.dataset.n+(ls.length>1?" ("+L.name+")":"");layers=layers.filter(l=>!l.demo);
+      if(/harvest/i.test(b.dataset.n)&&!ls.some(L=>L.role==="yield")){const L=ls.find(l=>l.pts.length);L.role="yield";L.col=L.cols.find(c=>/yield|yld/i.test(c))||L.cols[0]}
+      if(/seed|applic/i.test(b.dataset.n))for(const L of ls)if(L.role==="yield"&&!/harvest/i.test(b.dataset.n)){L.role="input"}
+      break}
+    b.textContent="Loaded";b.nextElementSibling.textContent="";renderLayers();fillFieldSel();pickNewest();compute();fitView()}
+  catch(e){b.textContent="Try again";b.disabled=false;const box=b.nextElementSibling;box.className="msg";box.innerHTML=esc(e.message||String(e))+` <a href="/api/deere/fieldops/${encodeURIComponent(b.dataset.op)}?download=1">Download the file instead</a>`}}
 
 renderCosts();renderLayers();fillFieldSel();
 jdInit();

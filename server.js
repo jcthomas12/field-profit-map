@@ -132,7 +132,7 @@ const routes = {
     const orgs = await deereAll(s, "/organizations");
     send(res, 200, orgs.map(o => {
       // Orgs that haven't granted this app access carry a "connections" link to Deere's org-selection page.
-      const c = link(o, "connections") || link(o, "manage_connection");
+      const c = link(o, "connections"); // present only when the org has NOT granted access yet ("manage_connection" means it has)
       return { id: o.id, name: o.name, connectUrl: c ? `${c}${c.includes("?") ? "&" : "?"}redirect_uri=${encodeURIComponent(BASE_URL + "/")}` : null };
     }));
   },
@@ -159,19 +159,42 @@ const routes = {
   },
 
   // Shapefile export. Deere builds the file asynchronously: 202 while processing, then a redirect to the zip.
+  // Tries a few export shapes, since not every operation supports every one, and remembers what worked.
   "GET /api/deere/fieldops/:id": async (req, res, s, url, id) => {
-    const q = new URLSearchParams({ shapeType: "Point", resolution: "EachSensor" });
-    const r = await deere(s, `/fieldOps/${encodeURIComponent(id)}?${q}`, { headers: { Accept: "application/zip" } });
-    if (r.status === 202) return send(res, 202, { status: "processing" });
-    if (r.status === 401) return send(res, 401, "Not signed in", "text/plain");
-    let file = r;
-    if (r.status >= 300 && r.status < 400) {
-      const loc = r.headers.get("location");
-      file = await fetch(loc); // pre-signed download link: no auth header
-      if (file.status === 202) return send(res, 202, { status: "processing" });
+    const variants = [
+      { shapeType: "Polygon", resolution: "EachSection" },
+      { shapeType: "Point", resolution: "EachSensor" },
+      {},
+    ];
+    s.exportPick = s.exportPick || {};
+    const order = s.exportPick[id] != null ? [s.exportPick[id]] : variants.map((_, i) => i);
+    const errors = [];
+    for (const i of order) {
+      const q = new URLSearchParams(variants[i]).toString();
+      const r = await deere(s, `/fieldOps/${encodeURIComponent(id)}${q ? "?" + q : ""}`, { headers: { Accept: "application/zip" } });
+      console.log(`fieldOps ${id} [${q || "default"}] -> ${r.status} ${r.headers.get("content-type") || ""}`);
+      if (r.status === 401) return send(res, 401, "Not signed in", "text/plain");
+      if (r.status === 202) { s.exportPick[id] = i; return send(res, 202, { status: "processing" }); }
+      let file = r;
+      if (r.status >= 300 && r.status < 400) {
+        const loc = new URL(r.headers.get("location"), API);
+        // Deere-hosted links need the sign-in token; pre-signed storage links must not get it.
+        file = /(^|\.)deere\.com$/.test(loc.hostname) ? await deere(s, loc.href, { headers: { Accept: "application/zip" }, redirect: "follow" }) : await fetch(loc);
+        console.log(`  download ${loc.hostname} -> ${file.status} ${file.headers.get("content-type") || ""}`);
+        if (file.status === 202) { s.exportPick[id] = i; return send(res, 202, { status: "processing" }); }
+      }
+      const buf = Buffer.from(await file.arrayBuffer());
+      if (file.ok && buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b) {
+        s.exportPick[id] = i;
+        const dl = url.searchParams.get("download");
+        res.writeHead(200, { "Content-Type": "application/zip", "Cache-Control": "no-store", ...(dl ? { "Content-Disposition": `attachment; filename="harvest-${id}.zip"` } : {}) });
+        return res.end(buf);
+      }
+      errors.push(`${q || "default"}: ${file.status} ${buf.toString("utf8", 0, 300).replace(/\s+/g, " ")}`);
     }
-    if (!file.ok) return send(res, 502, `Couldn't download the file from John Deere (${file.status}).`, "text/plain");
-    send(res, 200, Buffer.from(await file.arrayBuffer()), "application/zip");
+    delete s.exportPick[id];
+    console.log("fieldOps export failed:", errors.join(" | "));
+    send(res, 502, "John Deere didn't return a shapefile for this operation. Details: " + errors.join(" | "), "text/plain");
   },
 };
 
