@@ -61,13 +61,29 @@ th{color:var(--mute);font-weight:600}
 .note{font-size:13px;color:var(--mute)}.msg{font-size:14px;padding:8px 10px;border-radius:7px;background:light-dark(#fbf3dc,#2b2614);margin-top:8px}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .scroll{overflow-x:auto}
-#deere[hidden]{display:none}
+#deere[hidden],.ipage[hidden],.wrap[hidden]{display:none}
+.nav{display:flex;gap:4px}.nav a{padding:8px 14px;border-radius:7px;text-decoration:none;color:var(--ink);font-weight:600;border:1px solid var(--line)}.nav a[aria-current=page]{background:var(--ink);color:var(--bg)}
+.ipage{padding:10px max(3vw,16px) 40px}.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:12px 0}
+.crow{display:grid;grid-template-columns:minmax(0,1fr) 110px 36px;gap:6px;align-items:center;margin-top:6px}.crow input[type=text]{min-height:40px}
+.x{min-height:36px;padding:0;width:36px;font-size:18px;line-height:1;color:var(--mute)}
+.tot{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:10px;padding-top:8px;font-weight:600}
+.ptab td{padding:4px}.ptab input,.ptab select{min-width:90px}.ptab td:first-child input{min-width:160px}
 a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,#10170f)}
 </style>
 </head>
 <body>
-<header><h1>Field profit map</h1><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
-<div class="wrap">
+<header><h1>Field profit map</h1><nav class="nav"><a href="#map" id="navMap">Map</a><a href="#inputs" id="navInputs">Inputs</a></nav><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
+<section id="inputsPage" class="ipage" hidden>
+  <p class="sub">Enter your prices once here. The map uses the column that matches each field's crop.</p>
+  <div class="cols" id="cropCols"></div>
+  <div class="card">
+    <h2>Product prices</h2>
+    <p class="note">List the seed, fertilizer and chemical products you buy. When you load a seeding or as-applied operation, any product named here is priced spot by spot from the applied rate. Example: P1185 at $300 per 80,000 seeds, 46-0-0 Urea at $0.30 per lb, Glyphosate at $22 per gal.</p>
+    <div class="scroll"><table class="ptab"><thead><tr><th>Product name</th><th>Cost line</th><th>Price $</th><th>per this many units</th><th>Unit</th><th></th></tr></thead><tbody id="prodRows"></tbody></table></div>
+    <div class="btns"><button id="addProd">Add product</button><a href="#map"><button class="pri">Back to map</button></a></div>
+  </div>
+</section>
+<div class="wrap" id="mapPage">
 <aside>
   <div class="card" id="deere" hidden>
     <h2>John Deere Operations Center</h2>
@@ -81,13 +97,9 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
     <div class="btns"><button id="demo">Load sample field</button><button id="clear">Clear all</button></div>
   </div>
   <div class="card">
-    <h2>Prices and costs</h2>
-    <div class="seg tabs" role="tablist" aria-label="Crop" id="cropTabs"><button role="tab" data-c="corn">Corn</button><button role="tab" data-c="soy">Soybeans</button><button role="tab" data-c="other">Other</button></div>
-    <p class="note" id="tabNote"></p>
-    <div class="row"><span>Crop sale price ($/bu)</span><div class="money"><input type="number" step="0.01" id="cropPrice"></div></div>
-    <h3>Costs per acre</h3>
-    <div id="costs"></div>
-    <p class="note">A cost linked to a rate layer (seeding or as-applied) is priced spot by spot. The per-acre number is then used only where that layer has no data.</p>
+    <h2>Prices in use</h2>
+    <div id="priceSum" class="note"></div>
+    <div class="btns"><a href="#inputs"><button class="pri">Edit inputs</button></a></div>
     <h3>Map grid</h3>
     <div class="grid2">
       <div><label for="cell">Cell size (ft)</label><input type="number" id="cell" min="15" max="400" step="5"></div>
@@ -140,7 +152,7 @@ const DEF={cell:60,minpts:2,clean:true,tab:"corn",crops:{
  other:{price:5.00,costs:costList([40,90,40,80,250,20,20])}}};
 let S;try{S=Object.assign({},DEF,JSON.parse(localStorage.getItem("fpm-settings")||"{}"))}catch(e){S=Object.assign({},DEF)}
 if(S.costs){S.crops=structuredClone(DEF.crops);S.crops.corn={price:S.cropPrice||4.25,costs:S.costs};delete S.costs;delete S.cropPrice}
-S.crops=Object.assign(structuredClone(DEF.crops),S.crops);
+S.crops=Object.assign(structuredClone(DEF.crops),S.crops);if(!Array.isArray(S.prods))S.prods=[];
 const P=()=>S.crops[S.tab]||S.crops.corn;
 const cropOf=name=>/corn|maize/i.test(name)?"corn":/soy|bean/i.test(name)?"soy":"other";
 const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}};
@@ -199,7 +211,7 @@ async function readZip(buf,n){
 }
 async function handleFiles(files){
   const errs=[];let ok=0;for(const f of files){try{await readFile(f);ok++}catch(e){errs.push(e.message||String(e))}}
-  if(ok)layers=layers.filter(l=>!l.demo);renderLayers();compute();if(errs.length)note(errs.join(" "));
+  if(ok)layers=layers.filter(l=>!l.demo);applyProds();renderLayers();compute();if(errs.length)note(errs.join(" "));
 }
 function note(t){const d=document.createElement("div");d.className="msg";d.textContent=t;$("layers").prepend(d);setTimeout(()=>d.remove(),12000)}
 
@@ -212,7 +224,7 @@ function renderLayers(){
    <div><label>Column</label><select data-k="col">${L.cols.map(c=>`<option${c===L.col?" selected":""}>${esc(c)}</option>`).join("")}</select></div></div>
    ${L.role==="yield"?`<label>Crop (sets which cost tab is used)</label><select data-k="crop">${Object.entries(CROPS).map(([k,v])=>`<option value="${k}"${L.crop===k?" selected":""}>${v}</option>`).join("")}</select>`:""}
    ${L.role==="input"?`<div class="grid2"><div><label>Cost line</label><select data-k="cat">${cats.map(c=>`<option${c===L.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></div>
-   <div><label>Avg rate</label><input type="text" readonly value="${fmt(meanOf(L),1)}"></div></div>
+   <div><label>Avg rate${L.prod?" (priced from "+esc(L.prod)+")":""}</label><input type="text" readonly value="${fmt(meanOf(L),1)}"></div></div>
    <div class="grid2"><div><label>Price $</label><div class="money"><input type="number" step="0.01" data-k="price" value="${L.price}"></div></div><div><label>per this many units</label><input type="number" data-k="per" value="${L.per}"></div></div>`:""}
    <button data-del style="margin-top:8px">Remove</button></div>`).join("");
 }
@@ -221,16 +233,41 @@ $("layers").addEventListener("change",e=>{const el=e.target,box=el.closest(".lay
 $("layers").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;const id=e.target.closest(".layer").dataset.id;layers=layers.filter(l=>l.id!=id);renderLayers();fillFieldSel();compute()});
 
 function renderCosts(){
-  document.querySelectorAll("#cropTabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.c===S.tab));
-  $("cropPrice").value=P().price;const Y=curY();
-  $("tabNote").textContent=Y?(Y.crop===S.tab?`The map of ${Y.name} uses these ${CROPS[S.tab]} prices.`:`You're editing ${CROPS[S.tab]}. The map of ${Y.name} uses the ${CROPS[Y.crop]} tab.`):"";
-  $("costs").innerHTML=P().costs.map((c,i)=>`<div class="row"><span>${esc(c.name)}</span><div class="money"><input type="number" step="1" data-i="${i}" value="${c.perAc}" aria-label="${esc(c.name)} per acre"></div></div>`).join("")
-   +`<div class="row" style="margin-top:8px"><input type="text" id="newCost" placeholder="Add a cost line"><button id="addCost">Add</button></div>`;
+  const Y=curY(),c=Y?Y.crop:S.tab,cp=S.crops[c],tot=cp.costs.reduce((a,x)=>a+x.perAc,0);
+  $("priceSum").innerHTML=`${Y?`${esc(Y.name)} uses <b>${CROPS[c]}</b>`:`<b>${CROPS[c]}</b>`}: ${fmt$(cp.price,2)}/bu, ${fmt$(tot)}/ac in costs (break-even ${cp.price>0?fmt(tot/cp.price,0):"–"} bu/ac).`;
+  if(document.activeElement&&$("inputsPage").contains(document.activeElement))return;
+  $("cropCols").innerHTML=Object.entries(CROPS).map(([k,label])=>{const x=S.crops[k],t=x.costs.reduce((a,c)=>a+c.perAc,0);
+    return`<div class="card" data-crop="${k}"><h2>${label}${Y&&Y.crop===k?' <span class="note">(current map)</span>':""}</h2>
+    <div class="row"><span>Sale price ($/bu)</span><div class="money"><input type="number" step="0.01" data-f="price" value="${x.price}"></div></div>
+    <h3>Costs per acre</h3>${x.costs.map((c,i)=>`<div class="crow"><input type="text" data-f="name" data-i="${i}" value="${esc(c.name)}" aria-label="Cost name"><div class="money"><input type="number" step="1" data-f="perAc" data-i="${i}" value="${c.perAc}" aria-label="${esc(c.name)} per acre"></div><button class="x" data-del="${i}" aria-label="Remove ${esc(c.name)}">×</button></div>`).join("")}
+    <div class="btns"><button data-add>Add cost line</button></div>
+    <div class="tot"><span>Total</span><span>${fmt$(t)}/ac</span></div><div class="note">Break-even yield ${x.price>0?fmt(t/x.price,1):"–"} bu/ac</div></div>`}).join("");
 }
-$("costs").addEventListener("input",e=>{const i=e.target.dataset.i;if(i==null)return;P().costs[i].perAc=+e.target.value||0;save();compute()});
-$("costs").addEventListener("click",e=>{if(e.target.id!=="addCost")return;const v=$("newCost").value.trim();if(!v)return;P().costs.push({name:v,perAc:0});save();renderCosts();renderLayers()});
-$("cropPrice").addEventListener("input",()=>{P().price=+$("cropPrice").value||0;save();compute()});
-$("cropTabs").addEventListener("click",e=>{const c=e.target.dataset.c;if(!c)return;S.tab=c;save();renderCosts()});
+function renderProds(){
+  const cats=[...new Set(Object.values(S.crops).flatMap(c=>c.costs.map(x=>x.name)))];
+  $("prodRows").innerHTML=S.prods.map((p,i)=>`<tr data-i="${i}"><td><input type="text" data-f="name" value="${esc(p.name)}" placeholder="e.g. P1185" aria-label="Product name"></td>
+    <td><select data-f="cat">${cats.map(c=>`<option${c===p.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></td>
+    <td><div class="money"><input type="number" step="0.01" data-f="price" value="${p.price}" aria-label="Price"></div></td>
+    <td><input type="number" data-f="per" value="${p.per}" aria-label="Units per price"></td>
+    <td><input type="text" data-f="unit" value="${esc(p.unit||"")}" placeholder="seeds, lb, gal" aria-label="Unit"></td>
+    <td><button class="x" data-del aria-label="Remove product">×</button></td></tr>`).join("")||`<tr><td colspan="6" class="note">No products yet.</td></tr>`;
+}
+$("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data-crop]")?.dataset.crop,f=el.dataset.f;if(!k||!f)return;const x=S.crops[k];
+  if(f==="price")x.price=+el.value||0;else if(f==="perAc")x.costs[el.dataset.i].perAc=+el.value||0;else if(f==="name")x.costs[el.dataset.i].name=el.value;
+  save();compute();const card=el.closest(".card"),t=x.costs.reduce((a,c)=>a+c.perAc,0);card.querySelector(".tot span:last-child").textContent=fmt$(t)+"/ac";card.querySelector(".tot+.note").textContent=`Break-even yield ${x.price>0?fmt(t/x.price,1):"–"} bu/ac`});
+$("cropCols").addEventListener("change",e=>{if(e.target.dataset.f==="name"){renderLayers();renderProds()}});
+$("cropCols").addEventListener("click",e=>{const k=e.target.closest("[data-crop]")?.dataset.crop;if(!k)return;const x=S.crops[k];
+  if(e.target.hasAttribute("data-add")){x.costs.push({name:"New cost",perAc:0})}else if(e.target.dataset.del!=null){x.costs.splice(+e.target.dataset.del,1)}else return;
+  save();document.activeElement.blur();renderCosts();renderLayers();renderProds();compute()});
+$("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]"),f=e.target.dataset.f;if(!tr||!f)return;const p=S.prods[tr.dataset.i];p[f]=(f==="price"||f==="per")?(+e.target.value||0):e.target.value;if(f==="per"&&p.per<=0)p.per=1;save();applyProds();compute()});
+$("prodRows").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;S.prods.splice(+e.target.closest("tr").dataset.i,1);save();renderProds()});
+$("addProd").onclick=()=>{S.prods.push({name:"",cat:"Seed",price:0,per:1,unit:""});save();renderProds();$("prodRows").querySelector("tr:last-child input").focus()};
+// A rate layer whose name mentions a listed product takes that product's price.
+function applyProds(){let hit=false;for(const L of layers){if(L.role!=="input")continue;const p=S.prods.find(p=>p.name.trim().length>1&&L.name.toLowerCase().includes(p.name.trim().toLowerCase()));
+  if(p){Object.assign(L,{cat:p.cat,price:p.price,per:p.per||1,prod:p.name});hit=true}}if(hit)renderLayers()}
+function route(){const inp=location.hash==="#inputs";$("inputsPage").hidden=!inp;$("mapPage").hidden=inp;
+  $("navMap").toggleAttribute("aria-current",!inp);$("navInputs").toggleAttribute("aria-current",inp);if(inp){$("navInputs").setAttribute("aria-current","page");document.activeElement?.blur?.();renderCosts();renderProds()}else{$("navMap").setAttribute("aria-current","page");setTimeout(()=>{fitView();drawHist()},0)}}
+addEventListener("hashchange",route);
 for(const k of ["cell","minpts"]){$(k).value=S[k];$(k).addEventListener("input",()=>{S[k]=+$(k).value||DEF[k];save();compute()})}
 $("clean").checked=S.clean;$("clean").addEventListener("change",()=>{S.clean=$("clean").checked;save();compute()});
 
@@ -427,11 +464,12 @@ async function jdLoad(b){b.disabled=true;const t0=Date.now();
       for(const L of ls){L.name=b.dataset.n+(ls.length>1?" ("+L.name+")":"");L.crop=cropOf(L.name)}layers=layers.filter(l=>!l.demo);
       if(/harvest/i.test(b.dataset.n)&&!ls.some(L=>L.role==="yield")){const L=ls.find(l=>l.pts.length);L.role="yield";L.col=L.cols.find(c=>/yield|yld/i.test(c))||L.cols[0]}
       if(/seed|applic/i.test(b.dataset.n))for(const L of ls)if(L.role==="yield"&&!/harvest/i.test(b.dataset.n)){L.role="input"}
+      applyProds();
       break}
     b.textContent="Loaded";b.nextElementSibling.textContent="";renderLayers();fillFieldSel();pickNewest();syncTab();compute();fitView()}
   catch(e){b.textContent="Try again";b.disabled=false;const box=b.nextElementSibling;box.className="msg";box.innerHTML=esc(e.message||String(e))+` <a href="/api/deere/fieldops/${encodeURIComponent(b.dataset.op)}?download=1">Download the file instead</a>`}}
 
-renderCosts();renderLayers();fillFieldSel();
+renderCosts();renderLayers();fillFieldSel();route();
 jdInit();
 if(!layers.length)demo();
 }
