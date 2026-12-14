@@ -47,7 +47,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 :root[data-theme=dark] .pos,:root:not([data-theme=light]) .pos{color:light-dark(var(--green),#6fcf86)}
 .mapbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
 .seg button{border-radius:0;margin-left:-1px}.seg button:first-child{border-radius:7px 0 0 7px}.seg button:last-child{border-radius:0 7px 7px 0}
-.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tabs{display:flex;margin-bottom:6px}.tabs button{flex:1}.tabs button[aria-selected=true],.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .fig{position:relative;height:min(68vh,620px);min-height:340px;border-radius:10px;overflow:hidden;background:light-dark(#ebe7dc,#0f110c);touch-action:none}
 .fig canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
 #tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:13px;display:none;white-space:nowrap;box-shadow:0 4px 14px #0003}
@@ -82,6 +82,8 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
   </div>
   <div class="card">
     <h2>Prices and costs</h2>
+    <div class="seg tabs" role="tablist" aria-label="Crop" id="cropTabs"><button role="tab" data-c="corn">Corn</button><button role="tab" data-c="soy">Soybeans</button><button role="tab" data-c="other">Other</button></div>
+    <p class="note" id="tabNote"></p>
     <div class="row"><span>Crop sale price ($/bu)</span><div class="money"><input type="number" step="0.01" id="cropPrice"></div></div>
     <h3>Costs per acre</h3>
     <div id="costs"></div>
@@ -130,10 +132,17 @@ const fmt$=(v,d=0)=>(v<0?"−$":"$")+Math.abs(v).toLocaleString(undefined,{maxim
 const fmt=(v,d=1)=>v.toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
 
 // ---------- state ----------
-const DEF={cropPrice:4.25,cell:60,minpts:2,clean:true,costs:[
- {name:"Seed",perAc:115},{name:"Fertilizer",perAc:150},{name:"Chemicals",perAc:65},{name:"Fuel, repairs, machinery",perAc:90},
- {name:"Land rent",perAc:250},{name:"Crop insurance",perAc:25},{name:"Drying, hauling, other",perAc:40}]};
+const costList=a=>["Seed","Fertilizer","Chemicals","Fuel, repairs, machinery","Land rent","Crop insurance","Drying, hauling, other"].map((name,i)=>({name,perAc:a[i]}));
+const CROPS={corn:"Corn",soy:"Soybeans",other:"Other"};
+const DEF={cell:60,minpts:2,clean:true,tab:"corn",crops:{
+ corn:{price:4.25,costs:costList([115,150,65,90,250,25,40])},
+ soy:{price:10.50,costs:costList([65,45,50,70,250,18,15])},
+ other:{price:5.00,costs:costList([40,90,40,80,250,20,20])}}};
 let S;try{S=Object.assign({},DEF,JSON.parse(localStorage.getItem("fpm-settings")||"{}"))}catch(e){S=Object.assign({},DEF)}
+if(S.costs){S.crops=structuredClone(DEF.crops);S.crops.corn={price:S.cropPrice||4.25,costs:S.costs};delete S.costs;delete S.cropPrice}
+S.crops=Object.assign(structuredClone(DEF.crops),S.crops);
+const P=()=>S.crops[S.tab]||S.crops.corn;
+const cropOf=name=>/corn|maize/i.test(name)?"corn":/soy|bean/i.test(name)?"soy":"other";
 const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}};
 let layers=[];   // {id,name,pts:[{lon,lat,p}],cols,role,col,cat,price,per,demo}
 let view="profit",result=null,lid=0;
@@ -170,7 +179,7 @@ function guess(name,cols){
 }
 function addLayer(name,pts,cols){
   const nc=numCols(pts,cols);const g=guess(name,nc);
-  const L={id:++lid,name,pts,cols:nc,role:g.role,col:g.col,cat:g.cat||"Seed",price:0,per:1};
+  const L={id:++lid,name,pts,cols:nc,role:g.role,col:g.col,cat:g.cat||"Seed",price:0,per:1,crop:cropOf(name)};
   if(L.role==="input"){const m=meanOf(L);if(L.cat==="Seed"&&m>1000){L.per=1000;L.price=3.6}else{L.price=L.cat==="Fertilizer"?0.55:1}}
   layers.push(L);return L;
 }
@@ -196,27 +205,33 @@ function note(t){const d=document.createElement("div");d.className="msg";d.textC
 
 // ---------- layer UI ----------
 function renderLayers(){
-  const cats=S.costs.map(c=>c.name);
+  const cats=[...new Set(Object.values(S.crops).flatMap(c=>c.costs.map(x=>x.name)))];
   $("layers").innerHTML=layers.map(L=>`<div class="layer" data-id="${L.id}">
    <b>${esc(L.name)}</b><span class="note">${L.pts.length.toLocaleString()} points</span>
    <div class="grid2"><div><label>Use as</label><select data-k="role"><option value="yield"${L.role==="yield"?" selected":""}>Yield</option><option value="input"${L.role==="input"?" selected":""}>Rate layer (cost)</option><option value="ignore"${L.role==="ignore"?" selected":""}>Ignore</option></select></div>
    <div><label>Column</label><select data-k="col">${L.cols.map(c=>`<option${c===L.col?" selected":""}>${esc(c)}</option>`).join("")}</select></div></div>
+   ${L.role==="yield"?`<label>Crop (sets which cost tab is used)</label><select data-k="crop">${Object.entries(CROPS).map(([k,v])=>`<option value="${k}"${L.crop===k?" selected":""}>${v}</option>`).join("")}</select>`:""}
    ${L.role==="input"?`<div class="grid2"><div><label>Cost line</label><select data-k="cat">${cats.map(c=>`<option${c===L.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></div>
    <div><label>Avg rate</label><input type="text" readonly value="${fmt(meanOf(L),1)}"></div></div>
    <div class="grid2"><div><label>Price $</label><div class="money"><input type="number" step="0.01" data-k="price" value="${L.price}"></div></div><div><label>per this many units</label><input type="number" data-k="per" value="${L.per}"></div></div>`:""}
    <button data-del style="margin-top:8px">Remove</button></div>`).join("");
 }
 $("layers").addEventListener("change",e=>{const el=e.target,box=el.closest(".layer");if(!box)return;const L=layers.find(l=>l.id==box.dataset.id);const k=el.dataset.k;if(!k)return;
-  L[k]=(k==="price"||k==="per")?(+el.value||0):el.value;if(k==="per"&&L.per<=0)L.per=1;if(k==="role"||k==="cat")renderLayers();if(k==="role")fillFieldSel();compute()});
+  L[k]=(k==="price"||k==="per")?(+el.value||0):el.value;if(k==="per"&&L.per<=0)L.per=1;if(k==="role"||k==="cat")renderLayers();if(k==="role")fillFieldSel();if(k==="crop"&&box.dataset.id==$("fieldSel").value){S.tab=L.crop;renderCosts()}compute()});
 $("layers").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;const id=e.target.closest(".layer").dataset.id;layers=layers.filter(l=>l.id!=id);renderLayers();fillFieldSel();compute()});
 
 function renderCosts(){
-  $("costs").innerHTML=S.costs.map((c,i)=>`<div class="row"><span>${esc(c.name)}</span><div class="money"><input type="number" step="1" data-i="${i}" value="${c.perAc}" aria-label="${esc(c.name)} per acre"></div></div>`).join("")
+  document.querySelectorAll("#cropTabs button").forEach(b=>b.setAttribute("aria-selected",b.dataset.c===S.tab));
+  $("cropPrice").value=P().price;const Y=curY();
+  $("tabNote").textContent=Y?(Y.crop===S.tab?`The map of ${Y.name} uses these ${CROPS[S.tab]} prices.`:`You're editing ${CROPS[S.tab]}. The map of ${Y.name} uses the ${CROPS[Y.crop]} tab.`):"";
+  $("costs").innerHTML=P().costs.map((c,i)=>`<div class="row"><span>${esc(c.name)}</span><div class="money"><input type="number" step="1" data-i="${i}" value="${c.perAc}" aria-label="${esc(c.name)} per acre"></div></div>`).join("")
    +`<div class="row" style="margin-top:8px"><input type="text" id="newCost" placeholder="Add a cost line"><button id="addCost">Add</button></div>`;
 }
-$("costs").addEventListener("input",e=>{const i=e.target.dataset.i;if(i==null)return;S.costs[i].perAc=+e.target.value||0;save();compute()});
-$("costs").addEventListener("click",e=>{if(e.target.id!=="addCost")return;const v=$("newCost").value.trim();if(!v)return;S.costs.push({name:v,perAc:0});save();renderCosts();renderLayers()});
-for(const k of ["cropPrice","cell","minpts"]){$(k).value=S[k];$(k).addEventListener("input",()=>{S[k]=+$(k).value||DEF[k];save();compute()})}
+$("costs").addEventListener("input",e=>{const i=e.target.dataset.i;if(i==null)return;P().costs[i].perAc=+e.target.value||0;save();compute()});
+$("costs").addEventListener("click",e=>{if(e.target.id!=="addCost")return;const v=$("newCost").value.trim();if(!v)return;P().costs.push({name:v,perAc:0});save();renderCosts();renderLayers()});
+$("cropPrice").addEventListener("input",()=>{P().price=+$("cropPrice").value||0;save();compute()});
+$("cropTabs").addEventListener("click",e=>{const c=e.target.dataset.c;if(!c)return;S.tab=c;save();renderCosts()});
+for(const k of ["cell","minpts"]){$(k).value=S[k];$(k).addEventListener("input",()=>{S[k]=+$(k).value||DEF[k];save();compute()})}
 $("clean").checked=S.clean;$("clean").addEventListener("change",()=>{S.clean=$("clean").checked;save();compute()});
 
 // ---------- compute ----------
@@ -226,7 +241,9 @@ function fillFieldSel(){
   if(ys.some(l=>l.id==cur))$("fieldSel").value=cur;
 }
 function pickNewest(){const ys=layers.filter(l=>l.role==="yield");if(ys.length)$("fieldSel").value=ys[ys.length-1].id}
-$("fieldSel").addEventListener("change",()=>{compute();fitView()});
+const curY=()=>layers.find(l=>l.id==$("fieldSel").value&&l.role==="yield");
+$("fieldSel").addEventListener("change",()=>{syncTab();compute();fitView()});
+function syncTab(){const Y=curY();if(Y){S.tab=Y.crop;save()}renderCosts()}
 function compute(){
   const Y=layers.find(l=>l.id==$("fieldSel").value&&l.role==="yield");
   if(!Y){result=null;draw();renderStats();return}
@@ -244,16 +261,16 @@ function compute(){
     for(const q of L.pts){const v=parseFloat(q.p[L.col]);if(!isFinite(v)||v<0)continue;const k=key(q);if(!cells.has(k))continue;let a=acc.get(k);if(!a){a=[0,0];acc.set(k,a)}a[0]+=v;a[1]++;sum+=v;n++}
     for(const[k,a]of acc)cells.get(k).r[L.id]=a[0]/a[1];layerMean[L.id]=n?sum/n:null}
   const byCat={};for(const L of inputs)if(layerMean[L.id]!=null)(byCat[L.cat]=byCat[L.cat]||[]).push(L);
-  const price=S.cropPrice,cellAc=s*s/4046.856,out=[];
+  const CP=S.crops[Y.crop]||S.crops.corn;const price=CP.price,cellAc=s*s/4046.856,out=[];
   for(const c of cells.values()){
     const y=c.y/c.n;let cost=0;
-    for(const cl of S.costs){const ls=byCat[cl.name];if(!ls){cost+=cl.perAc;continue}
+    for(const cl of CP.costs){const ls=byCat[cl.name];if(!ls){cost+=cl.perAc;continue}
       for(const L of ls){const r=c.r[L.id];cost+=r!=null?r*L.price/L.per:cl.perAc/ls.length}}
     const [ix,iy]=c.k.split(",").map(Number);
     out.push({ix,iy,y,cost,rev:y*price,profit:y*price-cost,n:c.n,
       lon:lon0+(ix+0.5)*s/kx,lat:lat0+(iy+0.5)*s/ky,rates:Object.fromEntries(inputs.map(L=>[L.name,c.r[L.id]]))});
   }
-  result={Y,cells:out,s,cellAc,kx,ky,lat0,lon0,linked:Object.keys(byCat)};
+  result={Y,CP,cells:out,s,cellAc,kx,ky,lat0,lon0,linked:Object.keys(byCat)};
   renderStats();draw();
 }
 const pct=(a,p)=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.max(0,Math.round(p*(s.length-1))))]};
@@ -307,7 +324,7 @@ cv.addEventListener("pointerup",end);cv.addEventListener("pointercancel",end);cv
 function zoom(f,cx,cy){T.x=cx-(cx-T.x)*f;T.y=cy-(cy-T.y)*f;T.k*=f;draw()}
 cv.addEventListener("wheel",e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*0.0015),e.offsetX,e.offsetY)},{passive:false});
 $("fit").onclick=fitView;
-document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{view=b.dataset.v;document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));draw()});
+document.querySelectorAll(".mapbar .seg button").forEach(b=>b.onclick=()=>{view=b.dataset.v;document.querySelectorAll(".mapbar .seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));draw()});
 const fig_ro=new ResizeObserver(()=>{if(result&&T.k===1)fitView();else draw()});fig_ro.observe($("fig"));
 
 // ---------- stats ----------
@@ -315,8 +332,8 @@ function renderStats(){
   if(!result||!result.cells.length){$("kpis").innerHTML=`<div class="kpi"><small>Status</small><strong>No data</strong></div>`;$("zones").innerHTML="";$("hist").innerHTML="";$("zoneNote").textContent="";return}
   const c=result.cells,ac=result.cellAc,A=c.length*ac,avg=k=>c.reduce((a,d)=>a+d[k],0)/c.length;
   const P=avg("profit"),Yv=avg("y"),C=avg("cost"),lossAc=c.filter(d=>d.profit<0).length*ac;
-  const be=S.cropPrice>0?C/S.cropPrice:0;
-  $("headSub").textContent=`${result.Y.name}: ${fmt$(P)}/ac average, ${Math.round(lossAc/A*100)}% of acres losing money at ${fmt$(S.cropPrice,2)}/bu.`;
+  const be=result.CP.price>0?C/result.CP.price:0;
+  $("headSub").textContent=`${result.Y.name}: ${fmt$(P)}/ac average, ${Math.round(lossAc/A*100)}% of acres losing money at ${fmt$(result.CP.price,2)}/bu ${CROPS[result.Y.crop].toLowerCase()}.`;
   const K=[["Mapped acres",fmt(A,1)],["Avg yield",fmt(Yv,1)+" bu"],["Avg cost",fmt$(C)+"/ac"],["Avg profit",fmt$(P)+"/ac",P],["Field total",fmt$(P*A),P],["Acres losing money",fmt(lossAc,1)+" ac"],["Break-even yield",fmt(be,1)+" bu"]];
   $("kpis").innerHTML=K.map(([l,v,s])=>`<div class="kpi"><small>${l}</small><strong class="${s==null?"":s<0?"neg":"pos"}">${esc(v)}</strong></div>`).join("");
   // zones: quintiles of profit
@@ -359,18 +376,18 @@ function demo(){
     let yl=(205+25*Math.sin(y/140)+18*Math.cos(x/170)-120*wet-55*knob+(rate-32000)/400)*edge+rnd()*24-12;if(rnd()<0.004)yl=rnd()*400;
     yp.push({lon,lat,p:{VRYIELDVOL:yl.toFixed(1),Moisture:(16+rnd()*3).toFixed(1)}});
     if(y%18===0){sp.push({lon,lat,p:{AppliedRate:(rate+rnd()*800-400).toFixed(0)}});fp.push({lon,lat,p:{AppliedRate:(knob>.4?140:wet>.4?120:180)+(rnd()*6-3)}})}}
-  const a=addLayer("Sample field 2025 harvest",yp,["VRYIELDVOL","Moisture"]);a.demo=true;
+  const a=addLayer("Sample field 2025 corn harvest",yp,["VRYIELDVOL","Moisture"]);a.demo=true;a.crop="corn";
   const b=addLayer("Sample field 2025 seeding",sp,["AppliedRate"]);Object.assign(b,{demo:true,role:"input",col:"AppliedRate",cat:"Seed",price:3.6,per:1000});
   const c=addLayer("Sample field 2025 nitrogen as-applied (lb N)",fp,["AppliedRate"]);Object.assign(c,{demo:true,role:"input",col:"AppliedRate",cat:"Fertilizer",price:0.62,per:1});
-  renderLayers();fillFieldSel();$("fieldSel").value=a.id;compute();fitView();
+  renderLayers();fillFieldSel();$("fieldSel").value=a.id;syncTab();compute();fitView();
 }
 $("demo").onclick=demo;$("clear").onclick=()=>{layers=[];renderLayers();fillFieldSel();compute()};
 
 // ---------- file input ----------
 const drop=$("drop");drop.onclick=()=>$("file").click();drop.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();$("file").click()}};
-$("file").onchange=async()=>{await handleFiles([...$("file").files]);$("file").value="";fillFieldSel();pickNewest();compute();fitView()};
+$("file").onchange=async()=>{await handleFiles([...$("file").files]);$("file").value="";fillFieldSel();pickNewest();syncTab();compute();fitView()};
 drop.ondragover=e=>{e.preventDefault();drop.classList.add("on")};drop.ondragleave=()=>drop.classList.remove("on");
-drop.ondrop=async e=>{e.preventDefault();drop.classList.remove("on");await handleFiles([...e.dataTransfer.files]);fillFieldSel();pickNewest();compute();fitView()};
+drop.ondrop=async e=>{e.preventDefault();drop.classList.remove("on");await handleFiles([...e.dataTransfer.files]);fillFieldSel();pickNewest();syncTab();compute();fitView()};
 
 // ---------- John Deere (only when served by the companion server) ----------
 async function api(p,o){const r=await fetch(p,o);if(r.status===401)throw Object.assign(new Error("Not signed in"),{auth:true});if(!r.ok)throw new Error((await r.text())||r.statusText);return r}
@@ -399,7 +416,7 @@ async function jdOps(){const org=$("jdOrg").value,field=$("jdField").value,seaso
   try{const ops=await (await api(`/api/deere/operations?org=${encodeURIComponent(org)}&field=${encodeURIComponent(field)}&season=${season}`)).json();
     if(!ops.length){$("jdOps").textContent="No harvest, seeding or application operations for this field and season.";return}
     const fname=$("jdField").selectedOptions[0].textContent;
-    $("jdOps").innerHTML=ops.map(o=>`<div class="layer"><b>${esc(o.type)}${o.crop?" · "+esc(o.crop):""}</b><span class="note">${esc((o.start||"").slice(0,10))}${o.products?" · "+esc(o.products):""}</span><br><button data-op="${esc(o.id)}" data-n="${esc(fname+" "+season+" "+o.type+(o.products?" "+o.products:""))}">Load into map</button><div class="note" data-err></div></div>`).join("");
+    $("jdOps").innerHTML=ops.map(o=>`<div class="layer"><b>${esc(o.type)}${o.crop?" · "+esc(o.crop):""}</b><span class="note">${esc((o.start||"").slice(0,10))}${o.products?" · "+esc(o.products):""}</span><br><button data-op="${esc(o.id)}" data-n="${esc(fname+" "+season+" "+o.type+(o.crop?" "+o.crop:"")+(o.products?" "+o.products:""))}">Load into map</button><div class="note" data-err></div></div>`).join("");
     $("jdOps").querySelectorAll("button[data-op]").forEach(b=>b.onclick=()=>jdLoad(b))}
   catch(e){$("jdOps").textContent=e.message}}
 async function jdLoad(b){b.disabled=true;const t0=Date.now();
@@ -407,11 +424,11 @@ async function jdLoad(b){b.disabled=true;const t0=Date.now();
       if(r.status===202){if(Date.now()-t0>300000)throw new Error("Ops Center is still preparing this file. Try again in a few minutes.");await new Promise(z=>setTimeout(z,4000));continue}
       let ls;try{ls=await readZip(await r.arrayBuffer(),b.dataset.n)}catch(e){throw new Error("The file came back from John Deere but couldn't be read: "+(e.message||e))}
       if(!ls.length||!ls.some(L=>L.pts.length))throw new Error("The file from John Deere had no mapped points in it.");
-      for(const L of ls)L.name=b.dataset.n+(ls.length>1?" ("+L.name+")":"");layers=layers.filter(l=>!l.demo);
+      for(const L of ls){L.name=b.dataset.n+(ls.length>1?" ("+L.name+")":"");L.crop=cropOf(L.name)}layers=layers.filter(l=>!l.demo);
       if(/harvest/i.test(b.dataset.n)&&!ls.some(L=>L.role==="yield")){const L=ls.find(l=>l.pts.length);L.role="yield";L.col=L.cols.find(c=>/yield|yld/i.test(c))||L.cols[0]}
       if(/seed|applic/i.test(b.dataset.n))for(const L of ls)if(L.role==="yield"&&!/harvest/i.test(b.dataset.n)){L.role="input"}
       break}
-    b.textContent="Loaded";b.nextElementSibling.textContent="";renderLayers();fillFieldSel();pickNewest();compute();fitView()}
+    b.textContent="Loaded";b.nextElementSibling.textContent="";renderLayers();fillFieldSel();pickNewest();syncTab();compute();fitView()}
   catch(e){b.textContent="Try again";b.disabled=false;const box=b.nextElementSibling;box.className="msg";box.innerHTML=esc(e.message||String(e))+` <a href="/api/deere/fieldops/${encodeURIComponent(b.dataset.op)}?download=1">Download the file instead</a>`}}
 
 renderCosts();renderLayers();fillFieldSel();
