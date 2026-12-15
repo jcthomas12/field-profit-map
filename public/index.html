@@ -125,7 +125,7 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
   </div>
   <div class="two">
     <div class="card"><h2 id="zoneTitle">Profit zones</h2><div class="scroll"><table id="zones"></table></div><p class="note" id="zoneNote"></p></div>
-    <div class="card"><h2>Acres by profit per acre</h2><div class="hist"><svg id="hist"></svg></div></div>
+    <div class="card"><h2 id="histTitle">Acres by profit per acre</h2><div class="hist"><svg id="hist"></svg></div></div>
   </div>
   <div class="card">
     <h2>Export</h2>
@@ -228,7 +228,7 @@ function renderLayers(){
    <b>${esc(L.name)}</b><span class="note">${L.pts.length.toLocaleString()} points</span>
    <div class="grid2"><div><label>Use as</label><select data-k="role"><option value="yield"${L.role==="yield"?" selected":""}>Yield</option><option value="input"${L.role==="input"?" selected":""}>Rate layer (cost)</option><option value="ignore"${L.role==="ignore"?" selected":""}>Ignore</option></select></div>
    <div><label>Column</label><select data-k="col">${L.cols.map(c=>`<option${c===L.col?" selected":""}>${esc(c)}</option>`).join("")}</select></div></div>
-   ${L.role==="yield"?`<label>Crop (sets which cost tab is used)</label><select data-k="crop">${Object.entries(CROPS).map(([k,v])=>`<option value="${k}"${L.crop===k?" selected":""}>${v}</option>`).join("")}</select>`:""}
+   ${L.role!=="ignore"?`<label>Crop (sets which Inputs column is used${L.role==="input"?" for a zero-yield map":""})</label><select data-k="crop">${Object.entries(CROPS).map(([k,v])=>`<option value="${k}"${L.crop===k?" selected":""}>${v}</option>`).join("")}</select>`:""}
    ${L.role==="input"?`<div class="grid2"><div><label>Cost line</label><select data-k="cat">${cats.map(c=>`<option${c===L.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></div>
    <div><label>Avg rate${L.prod?" (priced from "+esc(L.prod)+")":""}</label><input type="text" readonly value="${fmt(meanOf(L),1)}"></div></div>
    <div class="grid2"><div><label>Product</label><select data-k="prod"><option value="">None (enter price)</option>${S.prods.map(p=>`<option${p.name===L.prod?" selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
@@ -328,26 +328,30 @@ $("clean").checked=S.clean;$("clean").addEventListener("change",()=>{S.clean=$("
 
 // ---------- compute ----------
 function fillFieldSel(){
-  const ys=layers.filter(l=>l.role==="yield");const cur=$("fieldSel").value;
-  $("fieldSel").innerHTML=ys.length?ys.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join(""):"<option>No yield layer yet</option>";
-  if(ys.some(l=>l.id==cur))$("fieldSel").value=cur;
+  const ys=layers.filter(l=>l.role==="yield"),ins=layers.filter(l=>l.role==="input");const cur=$("fieldSel").value;
+  $("fieldSel").innerHTML=(ys.length||ins.length)?(ys.length?`<optgroup label="With yield">${ys.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join("")}</optgroup>`:"")
+    +(ins.length?`<optgroup label="Zero yield (cost per acre only)">${ins.map(l=>`<option value="${l.id}">${esc(l.name)} · cost only</option>`).join("")}</optgroup>`:""):"<option>No yield layer yet</option>";
+  if([...ys,...ins].some(l=>l.id==cur))$("fieldSel").value=cur;
 }
 function pickNewest(){const ys=layers.filter(l=>l.role==="yield");if(ys.length)$("fieldSel").value=ys[ys.length-1].id}
-const curY=()=>layers.find(l=>l.id==$("fieldSel").value&&l.role==="yield");
+const curY=()=>layers.find(l=>l.id==$("fieldSel").value&&(l.role==="yield"||l.role==="input"));
 $("fieldSel").addEventListener("change",()=>{syncTab();compute();fitView()});
 function syncTab(){const Y=curY();if(Y){S.tab=Y.crop;save()}renderCosts()}
 function compute(){
-  const Y=layers.find(l=>l.id==$("fieldSel").value&&l.role==="yield");
+  const Y=curY();
   if(!Y){result=null;draw();renderStats();return}
-  let vals=Y.pts.map(q=>({q,v:parseFloat(q.p[Y.col])})).filter(o=>isFinite(o.v));
-  if(S.clean){vals=vals.filter(o=>o.v>0);const m=vals.reduce((a,o)=>a+o.v,0)/vals.length;const sd=Math.sqrt(vals.reduce((a,o)=>a+(o.v-m)**2,0)/vals.length);vals=vals.filter(o=>Math.abs(o.v-m)<=3*sd)}
+  const costOnly=Y.role==="input";setCostOnly(costOnly);
+  let vals=Y.pts.map(q=>({q,v:costOnly?0:parseFloat(q.p[Y.col])})).filter(o=>isFinite(o.v));
+  if(S.clean&&!costOnly){vals=vals.filter(o=>o.v>0);const m=vals.reduce((a,o)=>a+o.v,0)/vals.length;const sd=Math.sqrt(vals.reduce((a,o)=>a+(o.v-m)**2,0)/vals.length);vals=vals.filter(o=>Math.abs(o.v-m)<=3*sd)}
   if(!vals.length){result=null;draw();renderStats();return}
   let lat0=0,lon0=0;for(const o of vals){lat0+=o.q.lat;lon0+=o.q.lon}lat0/=vals.length;lon0/=vals.length;
   const kx=111320*Math.cos(lat0*Math.PI/180),ky=110574,s=Math.max(5,S.cell*0.3048);
   const key=q=>Math.floor((q.lon-lon0)*kx/s)+","+Math.floor((q.lat-lat0)*ky/s);
   const cells=new Map();
   for(const o of vals){const k=key(o.q);let c=cells.get(k);if(!c){c={k,y:0,n:0,r:{}};cells.set(k,c)}c.y+=o.v;c.n++}
-  for(const[k,c]of cells)if(c.n<S.minpts)cells.delete(k);
+  if(costOnly){for(const q of Y.pts){if(!q.g)continue;for(const ring of q.g){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;const R2=ring.map(([lo,la])=>{const x=(lo-lon0)*kx/s,y=(la-lat0)*ky/s;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);return[x,y]});
+      for(let ix=Math.floor(x0);ix<=x1;ix++)for(let iy=Math.floor(y0);iy<=y1;iy++){const k=ix+","+iy;if(!cells.has(k)&&inside(ix+.5,iy+.5,R2))cells.set(k,{k,y:0,n:1,r:{}})}}}}
+  else for(const[k,c]of cells)if(c.n<S.minpts)cells.delete(k);
   const inputs=layers.filter(l=>l.role==="input");const layerMean={};
   for(const L of inputs){let sum=0,n=0;const acc=new Map();
     for(const q of L.pts){const v=parseFloat(q.p[L.col]);if(!isFinite(v)||v<0)continue;const k=key(q);if(!cells.has(k))continue;let a=acc.get(k);if(!a){a=[0,0];acc.set(k,a)}a[0]+=v;a[1]++;sum+=v;n++}
@@ -374,7 +378,7 @@ function compute(){
     out.push({ix,iy,y,cost,rev:y*price,profit:y*price-cost,n:c.n,
       lon:lon0+(ix+0.5)*s/kx,lat:lat0+(iy+0.5)*s/ky,rates:Object.fromEntries(inputs.map(L=>[L.name,c.r[L.id]]))});
   }
-  result={Y,CP,cells:out,s,cellAc,kx,ky,lat0,lon0,linked:Object.keys(byCat)};
+  result={Y,CP,costOnly,cells:out,s,cellAc,kx,ky,lat0,lon0,linked:Object.keys(byCat)};
   renderStats();draw();
 }
 function inside(x,y,ring){let o=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const[xi,yi]=ring[i],[xj,yj]=ring[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)o=!o}return o}
@@ -387,6 +391,9 @@ const pct=(a,p)=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s
 const DIV=["#a50026","#d73027","#f46d43","#fdae61","#fee08b","#d9ef8b","#a6d96a","#66bd63","#1a9850","#006837"];
 const SEQ=["#fff7bc","#fee391","#fec44f","#d9f0a3","#addd8e","#78c679","#41ab5d","#238443","#005a32"];
 const lerp=(pal,t)=>{t=Math.max(0,Math.min(1,t));const i=Math.min(pal.length-1,Math.floor(t*pal.length));return pal[i]};
+function setCostOnly(on){const bs=document.querySelectorAll(".mapbar .seg button");bs.forEach(b=>{if(b.dataset.v!=="cost")b.hidden=on});
+  if(on&&view!=="cost"){view="cost";bs.forEach(b=>b.setAttribute("aria-pressed",b.dataset.v==="cost"))}
+  if(!on&&bs[0].hidden===false&&view==="cost"&&setCostOnly.was){view="profit";bs.forEach(b=>b.setAttribute("aria-pressed",b.dataset.v==="profit"))}setCostOnly.was=on}
 function scale(){
   if(!result)return null;const c=result.cells;
   if(view==="profit"){const m=Math.max(Math.abs(pct(c.map(d=>d.profit),.03)),Math.abs(pct(c.map(d=>d.profit),.97)),1);return{lo:-m,hi:m,f:d=>lerp(DIV,(d.profit+m)/(2*m)),pal:DIV,lab:"Profit $/ac",fmtv:v=>fmt$(v)}}
@@ -439,6 +446,13 @@ const fig_ro=new ResizeObserver(()=>{if(result&&T.k===1)fitView();else draw()});
 function renderStats(){
   if(!result||!result.cells.length){$("kpis").innerHTML=`<div class="kpi"><small>Status</small><strong>No data</strong></div>`;$("zones").innerHTML="";$("hist").innerHTML="";$("zoneNote").textContent="";return}
   const c=result.cells,ac=result.cellAc,A=c.length*ac,avg=k=>c.reduce((a,d)=>a+d[k],0)/c.length;
+  if(result.costOnly){const C=avg("cost"),srt=[...c].sort((a,b)=>a.cost-b.cost),q=(i)=>{const g=srt.slice(Math.floor(i*srt.length/5),Math.floor((i+1)*srt.length/5));return g.length?g.reduce((a,d)=>a+d.cost,0)/g.length:0};
+    $("headSub").textContent=`${result.Y.name}: zero yield, ${fmt$(C)}/ac average cost using ${CROPS[result.Y.crop]} inputs.`;
+    $("kpis").innerHTML=[["Mapped acres",fmt(A,1)],["Avg cost",fmt$(C)+"/ac"],["Lowest-cost 20%",fmt$(q(0))+"/ac"],["Highest-cost 20%",fmt$(q(4))+"/ac"],["Field total cost",fmt$(C*A)],["Break-even yield",(result.CP.price>0?fmt(C/result.CP.price,1):"–")+" bu"]].map(([l,v])=>`<div class="kpi"><small>${l}</small><strong>${esc(v)}</strong></div>`).join("");
+    const sc=scale(),names=["Lowest 20%","Low","Middle","High","Highest 20%"];
+    $("zones").innerHTML=`<thead><tr><th>Cost zone</th><th>Acres</th><th>Cost/ac</th><th>Break-even bu</th></tr></thead><tbody>${names.map((n,i)=>{const v=q(i);return`<tr><td><span class="sw" style="background:${sc.f({cost:v})}"></span>${n}</td><td>${fmt(Math.floor((i+1)*srt.length/5)*ac-Math.floor(i*srt.length/5)*ac,1)}</td><td>${fmt$(v)}</td><td>${result.CP.price>0?fmt(v/result.CP.price,1):"–"}</td></tr>`}).join("")}</tbody>`;
+    $("zoneTitle").textContent="Cost zones";$("zoneNote").textContent="Zero-yield map: shows what it costs to grow each spot, priced from the rate layers and your Inputs page.";drawHist();return}
+  $("zoneTitle").textContent="Profit zones";
   const P=avg("profit"),Yv=avg("y"),C=avg("cost"),lossAc=c.filter(d=>d.profit<0).length*ac;
   const be=result.CP.price>0?C/result.CP.price:0;
   $("headSub").textContent=`${result.Y.name}: ${fmt$(P)}/ac average, ${Math.round(lossAc/A*100)}% of acres losing money at ${fmt$(result.CP.price,2)}/bu ${CROPS[result.Y.crop].toLowerCase()}.`;
@@ -453,14 +467,15 @@ function renderStats(){
   drawHist();
 }
 function drawHist(){
-  const s=$("hist"),W=s.clientWidth,H=s.clientHeight;if(!result||!W)return;const c=result.cells,ac=result.cellAc;
+  const s=$("hist"),W=s.clientWidth,H=s.clientHeight;if(!result||!W)return;const ac=result.cellAc;
+  const c=result.costOnly?result.cells.map(d=>({profit:-d.cost})):result.cells;
   const lo=pct(c.map(d=>d.profit),.01),hi=pct(c.map(d=>d.profit),.99);const nb=Math.max(8,Math.min(30,W/22|0)),bw=(hi-lo)/nb||1;
   const bins=Array(nb).fill(0);for(const d of c){bins[Math.max(0,Math.min(nb-1,Math.floor((d.profit-lo)/bw)))]+=ac}
   const mx=Math.max(...bins,1),sc=scale(),pl=8,pb=22,bwpx=(W-pl*2)/nb;const m=Math.max(Math.abs(lo),Math.abs(hi));
-  const bars=bins.map((v,i)=>{const h=(H-pb-8)*v/mx,mid=lo+(i+.5)*bw;return`<rect x="${pl+i*bwpx+1}" y="${H-pb-h}" width="${Math.max(1,bwpx-2)}" height="${h}" fill="${lerp(DIV,(mid+m)/(2*m))}"><title>${fmt$(lo+i*bw)} to ${fmt$(lo+(i+1)*bw)}: ${fmt(v,1)} ac</title></rect>`}).join("");
-  const zx=lo<0&&hi>0?pl+(0-lo)/bw*bwpx:null;const col=getComputedStyle(document.body).color;
+  const bars=bins.map((v,i)=>{const h=(H-pb-8)*v/mx,mid=lo+(i+.5)*bw;return`<rect x="${pl+i*bwpx+1}" y="${H-pb-h}" width="${Math.max(1,bwpx-2)}" height="${h}" fill="${result.costOnly?sc.f({cost:-mid}):lerp(DIV,(mid+m)/(2*m))}"><title>${fmt$(result.costOnly?-(lo+(i+1)*bw):lo+i*bw)} to ${fmt$(result.costOnly?-(lo+i*bw):lo+(i+1)*bw)}: ${fmt(v,1)} ac</title></rect>`}).join("");
+  $("histTitle").textContent=result.costOnly?"Acres by cost per acre":"Acres by profit per acre";const zx=!result.costOnly&&lo<0&&hi>0?pl+(0-lo)/bw*bwpx:null;const col=getComputedStyle(document.body).color;
   s.innerHTML=bars+(zx?`<line x1="${zx}" x2="${zx}" y1="4" y2="${H-pb}" stroke="${col}" stroke-dasharray="3 3"/><text x="${zx+4}" y="14" font-size="12" fill="${col}">break-even</text>`:"")
-   +`<text x="${pl}" y="${H-5}" font-size="12" fill="${col}">${esc(fmt$(lo))}/ac</text><text x="${W-pl}" y="${H-5}" font-size="12" text-anchor="end" fill="${col}">${esc(fmt$(hi))}/ac</text>`;
+   +`<text x="${pl}" y="${H-5}" font-size="12" fill="${col}">${esc(fmt$(result.costOnly?-lo:lo))}/ac${result.costOnly?" cost":""}</text><text x="${W-pl}" y="${H-5}" font-size="12" text-anchor="end" fill="${col}">${esc(fmt$(result.costOnly?-hi:hi))}/ac${result.costOnly?" cost":""}</text>`;
 }
 const hist_ro=new ResizeObserver(drawHist);hist_ro.observe($("hist"));
 
