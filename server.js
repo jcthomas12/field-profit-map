@@ -13,7 +13,7 @@ const CLIENT_SECRET = process.env.DEERE_CLIENT_SECRET || "";
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
 const API = (process.env.DEERE_API_BASE || "https://sandboxapi.deere.com/platform").replace(/\/$/, "");
 const ISSUER = process.env.DEERE_ISSUER || "https://signin.johndeere.com/oauth2/aus78tnlaysMraFhC1t7";
-const SCOPES = process.env.DEERE_SCOPES || "openid profile offline_access ag1 ag2 ag3";
+const SCOPES = process.env.DEERE_SCOPES || "openid profile offline_access ag1 ag2 ag3 files";
 const REDIRECT = BASE_URL + "/auth/callback";
 const ACCEPT = "application/vnd.deere.axiom.v3+json";
 const PUBLIC = path.join(__dirname, "public");
@@ -198,6 +198,32 @@ const routes = {
     send(res, 502, "John Deere didn't return a shapefile for this operation. Details: " + errors.join(" | "), "text/plain");
   },
 };
+
+Object.assign(routes, {
+  // Files stored in the organization (prescriptions uploaded or created in Ops Center). Needs the "files" scope.
+  "GET /api/deere/files": async (req, res, s, url) => {
+    const org = url.searchParams.get("org");
+    const files = await deereAll(s, `/organizations/${encodeURIComponent(org)}/files`);
+    send(res, 200, files.map(f => ({ id: f.id, name: f.name, type: f.type || f.fileType || "", modified: f.modifiedTime || f.createdTime || "" })));
+  },
+  "GET /api/deere/file/:id": async (req, res, s, url, id) => {
+    const errors = [];
+    for (const accept of ["application/zip", "application/octet-stream", ACCEPT]) {
+      let r = await deere(s, `/files/${encodeURIComponent(id)}`, { headers: { Accept: accept } });
+      console.log(`file ${id} [${accept}] -> ${r.status} ${r.headers.get("content-type") || ""}`);
+      if (r.status === 401) return send(res, 401, "Not signed in", "text/plain");
+      if (r.status >= 300 && r.status < 400) {
+        const loc = new URL(r.headers.get("location"), API);
+        r = /(^|\.)deere\.com$/.test(loc.hostname) ? await deere(s, loc.href, { headers: { Accept: "*/*" }, redirect: "follow" }) : await fetch(loc);
+      }
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (r.ok && buf[0] === 0x50 && buf[1] === 0x4b) { res.writeHead(200, { "Content-Type": "application/zip", "Cache-Control": "no-store" }); return res.end(buf); }
+      errors.push(`${accept}: ${r.status} ${buf.toString("utf8", 0, 200).replace(/\s+/g, " ")}`);
+      if (r.status === 403) break;
+    }
+    send(res, 502, "Couldn't download that file from John Deere. Details: " + errors.join(" | "), "text/plain");
+  },
+});
 
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml" };
 

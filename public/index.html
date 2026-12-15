@@ -175,8 +175,9 @@ function centroid(g){
 function fromFC(fc,name){
   const pts=[];const cols=new Set();
   for(const f of fc.features||[]){const c=centroid(f.geometry);if(!c||!isFinite(c[0])||!isFinite(c[1]))continue;
-    const p=f.properties||{};for(const k in p)cols.add(k);pts.push({lon:c[0],lat:c[1],p})}
-  return addLayer(name,pts,[...cols]);
+    const p=f.properties||{};for(const k in p)cols.add(k);const g=f.geometry,q={lon:c[0],lat:c[1],p};
+    if(g.type==="Polygon")q.g=[g.coordinates[0]];else if(g.type==="MultiPolygon")q.g=g.coordinates.map(x=>x[0]);pts.push(q)}
+  const L=addLayer(name,pts,[...cols]);L.hasPoly=pts.some(q=>q.g);return L;
 }
 function fromRows(rows,name){
   const cols=Object.keys(rows[0]||{});
@@ -190,7 +191,7 @@ function guess(name,cols){
   const s=(name+" "+cols.join(" ")).toLowerCase();
   const y=cols.find(c=>/^vryieldvol$/i.test(c))||cols.find(c=>/dry.?yield|yld.?vol|yield.?dry/i.test(c))||cols.find(c=>/yield|yld/i.test(c)&&!/mass|wet/i.test(c));
   if(y&&!/seed|plant|applic|apply|as.?appl/.test(name.toLowerCase()))return{role:"yield",col:y};
-  const r=cols.find(c=>/applied.?rate|appld.?rate|rt.?apd|vrapplrate|vrseedrat|seed.?rate|rate/i.test(c)&&!/target/i.test(c));
+  const r=cols.find(c=>/applied.?rate|appld.?rate|rt.?apd|vrapplrate|vrseedrat|seed.?rate|rate/i.test(c)&&!/target/i.test(c))||(/rx|prescri|recommend/i.test(name)?cols.find(c=>/rate|tgt|target|amount|^n$|nitro|lbs?/i.test(c)):null);
   if(r){const seed=/seed|plant|vrseed/.test(s);return{role:"input",col:r,cat:seed?"Seed":/fert|nitro|nh3|uan|potash|phos|\bn\b|lime/.test(s)?"Fertilizer":/herb|fung|insect|chem|spray/.test(s)?"Chemicals":"Fertilizer"}}
   return{role:y?"yield":"ignore",col:y||cols[0]};
 }
@@ -230,11 +231,13 @@ function renderLayers(){
    ${L.role==="yield"?`<label>Crop (sets which cost tab is used)</label><select data-k="crop">${Object.entries(CROPS).map(([k,v])=>`<option value="${k}"${L.crop===k?" selected":""}>${v}</option>`).join("")}</select>`:""}
    ${L.role==="input"?`<div class="grid2"><div><label>Cost line</label><select data-k="cat">${cats.map(c=>`<option${c===L.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></div>
    <div><label>Avg rate${L.prod?" (priced from "+esc(L.prod)+")":""}</label><input type="text" readonly value="${fmt(meanOf(L),1)}"></div></div>
-   <div class="grid2"><div><label>Price $</label><div class="money"><input type="number" step="0.01" data-k="price" value="${L.price}"></div></div><div><label>per this many units</label><input type="number" data-k="per" value="${L.per}"></div></div>`:""}
+   <div class="grid2"><div><label>Product</label><select data-k="prod"><option value="">None (enter price)</option>${S.prods.map(p=>`<option${p.name===L.prod?" selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
+   <div><label>Rate is in</label><select data-k="rateIs"><option value="">Product units</option><option value="N"${L.rateIs==="N"?" selected":""}>lb of actual N</option></select></div></div>
+   ${L.prod&&prodBy(L.prod)?`<p class="note">Priced at ${esc(L.prod)}: ${fmt$(prodBy(L.prod).price,2)} per ${prodBy(L.prod).per} ${esc(isLb(prodBy(L.prod))?"lb":prodBy(L.prod).unit||"units")}.${S.crops[curY()?.crop||"corn"].plan.some(r=>r.prod===L.prod)?" Replaces the planned flat rate of this product where the map has data.":""}</p>`:`<div class="grid2"><div><label>Price $</label><div class="money"><input type="number" step="0.01" data-k="price" value="${L.price}"></div></div><div><label>per this many units</label><input type="number" data-k="per" value="${L.per}"></div></div>`}`:""}
    <button data-del style="margin-top:8px">Remove</button></div>`).join("");
 }
 $("layers").addEventListener("change",e=>{const el=e.target,box=el.closest(".layer");if(!box)return;const L=layers.find(l=>l.id==box.dataset.id);const k=el.dataset.k;if(!k)return;
-  L[k]=(k==="price"||k==="per")?(+el.value||0):el.value;if(k==="per"&&L.per<=0)L.per=1;if(k==="role"||k==="cat")renderLayers();if(k==="role")fillFieldSel();if(k==="crop"&&box.dataset.id==$("fieldSel").value){S.tab=L.crop;renderCosts()}compute()});
+  L[k]=(k==="price"||k==="per")?(+el.value||0):el.value;if(k==="per"&&L.per<=0)L.per=1;if(k==="prod"){const p=prodBy(L.prod);if(p)L.cat=p.cat}if(k==="role"||k==="cat"||k==="prod")renderLayers();if(k==="role")fillFieldSel();if(k==="crop"&&box.dataset.id==$("fieldSel").value){S.tab=L.crop;renderCosts()}compute()});
 $("layers").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;const id=e.target.closest(".layer").dataset.id;layers=layers.filter(l=>l.id!=id);renderLayers();fillFieldSel();compute()});
 
 // Planned application: each row is a product and a rate in that product's unit (usually lb/ac).
@@ -258,6 +261,7 @@ function renderCosts(){
     ${x.plan.map((r,i)=>{const p=prodBy(r.prod);return`<div class="prow"><select data-pf="prod" data-p="${i}" aria-label="Product">${opts(r.prod)}</select><input type="number" step="any" min="0" data-pf="rate" data-p="${i}" value="${r.rate}" aria-label="Rate per acre"><span class="note" data-unit="${i}">${esc(p?(isLb(p)?"lb":p.unit||"units"):"")}/ac</span><span data-pc="${i}">${fmt$(pc.rows[i].cost,2)}</span><button class="x" data-delplan="${i}" aria-label="Remove">×</button></div>`}).join("")}
     <div class="btns"><button data-addplan>Add product</button></div>
     <div class="note" data-nut>${nutText(pc.nut)}</div>
+    ${x.plan.some(r=>{const p=prodBy(r.prod);return p&&anal(p)?.[0]>0})?'<p class="note">Got a variable-rate N map for a field? Load it on the map page (Ops Center prescription or Rx shapefile) and set its Product to the N product here. That field then uses the prescribed rate spot by spot; other fields use the flat rate.</p>':""}
     <h3>Costs per acre</h3>${x.costs.map((c,i)=>{const fromPlan=pc.cat[c.name]!=null;return`<div class="crow"><input type="text" data-f="name" data-i="${i}" value="${esc(c.name)}" aria-label="Cost name"><div class="money"><input type="number" step="1" data-f="perAc" data-i="${i}" value="${fromPlan?pc.cat[c.name].toFixed(2):c.perAc}"${fromPlan?' disabled title="From products per acre"':""} aria-label="${esc(c.name)} per acre"></div><button class="x" data-del="${i}" aria-label="Remove ${esc(c.name)}">×</button></div>`}).join("")}
     <p class="note">${Object.keys(pc.cat).length?`Dashed lines are totals from the products above.`:""}</p>
     <div class="btns"><button data-add>Add cost line</button></div>
@@ -347,13 +351,25 @@ function compute(){
   const inputs=layers.filter(l=>l.role==="input");const layerMean={};
   for(const L of inputs){let sum=0,n=0;const acc=new Map();
     for(const q of L.pts){const v=parseFloat(q.p[L.col]);if(!isFinite(v)||v<0)continue;const k=key(q);if(!cells.has(k))continue;let a=acc.get(k);if(!a){a=[0,0];acc.set(k,a)}a[0]+=v;a[1]++;sum+=v;n++}
-    for(const[k,a]of acc)cells.get(k).r[L.id]=a[0]/a[1];layerMean[L.id]=n?sum/n:null}
+    for(const[k,a]of acc)cells.get(k).r[L.id]=a[0]/a[1];
+    // Zones (prescriptions, large polygons): give every cell whose centre sits inside a zone that zone's rate.
+    if(L.hasPoly)for(const q of L.pts){if(!q.g)continue;const v=parseFloat(q.p[L.col]);if(!isFinite(v)||v<0)continue;
+      for(const ring of q.g){let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;const R2=ring.map(([lo,la])=>{const x=(lo-lon0)*kx/s,y=(la-lat0)*ky/s;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);return[x,y]});
+        for(let ix=Math.floor(x0);ix<=x1;ix++)for(let iy=Math.floor(y0);iy<=y1;iy++){const c=cells.get(ix+","+iy);if(!c||c.r[L.id]!=null)continue;if(inside(ix+.5,iy+.5,R2)){c.r[L.id]=v;sum+=v;n++}}}}
+    layerMean[L.id]=n?sum/n:null}
   const byCat={};for(const L of inputs)if(layerMean[L.id]!=null)(byCat[L.cat]=byCat[L.cat]||[]).push(L);
   const CP=S.crops[Y.crop]||S.crops.corn;const price=CP.price,cellAc=s*s/4046.856,out=[];
   for(const c of cells.values()){
     const y=c.y/c.n;let cost=0;
-    for(const cl of CP.costs){const ls=byCat[cl.name],flat=eff(CP,cl);if(!ls){cost+=flat;continue}
-      for(const L of ls){const r=c.r[L.id];cost+=r!=null?r*L.price/L.per:flat/ls.length}}
+    for(const cl of CP.costs){const ls=byCat[cl.name]||[],flat=eff(CP,cl);
+      const rows=CP.plan.filter(r=>prodBy(r.prod)?.cat===cl.name);
+      const loose=ls.filter(L=>!rows.some(r=>r.prod===L.prod)),hitLoose=loose.filter(L=>c.r[L.id]!=null);
+      if(hitLoose.length){for(const L of hitLoose)cost+=layerCost(L,c.r[L.id]);continue} // as-applied data replaces the whole line here
+      if(!rows.length){cost+=flat;continue}
+      // Planned products: a rate map linked to the product (e.g. a VR nitrogen prescription) replaces that product's flat rate here.
+      let planned=0;
+      for(const r of rows){const L=ls.find(L=>L.prod===r.prod&&c.r[L.id]!=null);const p=prodBy(r.prod);planned+=L?layerCost(L,c.r[L.id]):(+r.rate||0)*p.price/(p.per||1)}
+      cost+=planned}
     const [ix,iy]=c.k.split(",").map(Number);
     out.push({ix,iy,y,cost,rev:y*price,profit:y*price-cost,n:c.n,
       lon:lon0+(ix+0.5)*s/kx,lat:lat0+(iy+0.5)*s/ky,rates:Object.fromEntries(inputs.map(L=>[L.name,c.r[L.id]]))});
@@ -361,6 +377,10 @@ function compute(){
   result={Y,CP,cells:out,s,cellAc,kx,ky,lat0,lon0,linked:Object.keys(byCat)};
   renderStats();draw();
 }
+function inside(x,y,ring){let o=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const[xi,yi]=ring[i],[xj,yj]=ring[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)o=!o}return o}
+// Cost per acre of one rate value. Linked products use their current price; "lb of N" rates are converted to pounds of product first.
+function layerCost(L,r){const p=L.prod?prodBy(L.prod):null;const price=p?p.price:L.price,per=p?(p.per||1):L.per;
+  if(L.rateIs==="N"&&p){const a=anal(p);if(a&&a[0]>0)return r/(a[0]/100)*price/per}return r*price/per}
 const pct=(a,p)=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.max(0,Math.round(p*(s.length-1))))]};
 
 // ---------- colors ----------
@@ -488,12 +508,27 @@ async function jdInit(){
   B.innerHTML=`<label for="jdOrg">Organization</label><select id="jdOrg"></select><div id="jdConn"></div>
    <label for="jdField">Field</label><select id="jdField"></select>
    <label for="jdSeason">Crop season</label><select id="jdSeason">${Array.from({length:8},(_,i)=>new Date().getFullYear()-i).map(y=>`<option>${y}</option>`).join("")}</select>
-   <div id="jdOps" class="note" style="margin-top:8px"></div><div class="btns"><a href="/auth/logout"><button>Disconnect</button></a></div>`;
+   <div id="jdOps" class="note" style="margin-top:8px"></div>
+   <h3>Prescriptions (Rx)</h3><div class="btns" style="margin-top:0"><button id="jdRxBtn">Show prescription files</button></div><div id="jdRx" class="note"></div><div class="btns"><a href="/auth/logout"><button>Disconnect</button></a></div>`;
   try{const orgs=await (await api("/api/deere/orgs")).json();
     $("jdOrg").innerHTML=orgs.map(o=>`<option value="${esc(o.id)}" data-c="${esc(o.connectUrl||"")}">${esc(o.name)}</option>`).join("");
-    $("jdOrg").onchange=jdOrg;$("jdField").onchange=jdOps;$("jdSeason").onchange=jdOps;if(orgs.length)jdOrg();else $("jdOps").textContent="No organizations found on this account.";
+    $("jdRxBtn").onclick=jdRx;$("jdOrg").onchange=jdOrg;$("jdField").onchange=jdOps;$("jdSeason").onchange=jdOps;if(orgs.length)jdOrg();else $("jdOps").textContent="No organizations found on this account.";
   }catch(e){B.innerHTML=`<p class="msg">${esc(e.message)}</p><a href="/auth/login"><button class="pri">Reconnect</button></a>`}
 }
+async function jdRx(){const org=$("jdOrg").value,fname=($("jdField").selectedOptions[0]?.textContent||"").toLowerCase();$("jdRx").textContent="Loading files…";
+  try{const fs=await (await api("/api/deere/files?org="+encodeURIComponent(org))).json();
+    const words=fname.split(/\s+/).filter(w=>w.length>2);const score=f=>(/rx|prescri|recommend|vr/i.test(f.name+" "+f.type)?2:0)+(words.some(w=>f.name.toLowerCase().includes(w))?1:0);
+    fs.sort((a,b)=>score(b)-score(a)||String(b.modified).localeCompare(String(a.modified)));
+    $("jdRx").innerHTML=fs.length?fs.slice(0,40).map(f=>`<div class="layer"><b>${esc(f.name)}</b><span class="note">${esc(f.type||"")} ${esc((f.modified||"").slice(0,10))}</span><br><button data-file="${esc(f.id)}" data-n="${esc(f.name)}">Load as rate map</button><div class="note" data-err></div></div>`).join(""):"No files in this organization.";
+    $("jdRx").querySelectorAll("button[data-file]").forEach(b=>b.onclick=()=>jdLoadFile(b))}
+  catch(e){$("jdRx").innerHTML=`<p class="msg">${esc(e.message)}${/scope|403|refused|insufficient/i.test(e.message)?' Click Disconnect, then Connect John Deere again to give the app access to your files.':""}</p>`}}
+async function jdLoadFile(b){b.disabled=true;b.textContent="Downloading…";const box=b.nextElementSibling;
+  try{const r=await api("/api/deere/file/"+encodeURIComponent(b.dataset.file));let ls;
+    try{ls=await readZip(await r.arrayBuffer(),b.dataset.n)}catch(e){throw new Error("This file isn't a shapefile the app can read (Ops Center may store it as ISOXML or Rx format). Export it as a shapefile and drop it in instead.")}
+    for(const L of ls){L.name=b.dataset.n+(ls.length>1?" ("+L.name+")":"");if(L.role!=="input"){const c=L.cols.find(c=>/rate|tgt|target|amount|^n$|nitro|lbs?/i.test(c))||L.cols[0];Object.assign(L,{role:"input",col:c,cat:"Fertilizer"})}
+      const np=S.prods.find(p=>anal(p)?.[0]>0&&prodMatch(p,L.name))||S.prods.find(p=>/urea|anhydrous|uan|28|32|nh3/i.test(p.name)&&anal(p)?.[0]>0);if(np){L.prod=np.name;L.cat=np.cat}}
+    b.textContent="Loaded";box.textContent="Check the Product and \"Rate is in\" settings for it under Yield and rate files.";renderLayers();compute()}
+  catch(e){b.disabled=false;b.textContent="Try again";box.className="msg";box.textContent=e.message}}
 async function jdOrg(){const o=$("jdOrg").selectedOptions[0];const c=o.dataset.c;
   const conn=()=>{$("jdConn").innerHTML=`<p class="msg">This app needs permission to read this organization. ${c?`<a href="${esc(c)}">Grant access in Ops Center</a>, then come back.`:"Grant access to it in Ops Center, then reload."}</p>`};$("jdConn").innerHTML="";
   $("jdField").innerHTML="<option>Loading…</option>";
