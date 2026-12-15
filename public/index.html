@@ -67,7 +67,7 @@ th{color:var(--mute);font-weight:600}
 .crow{display:grid;grid-template-columns:minmax(0,1fr) 110px 36px;gap:6px;align-items:center;margin-top:6px}.crow input[type=text]{min-height:40px}
 .x{min-height:36px;padding:0;width:36px;font-size:18px;line-height:1;color:var(--mute)}
 .tot{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:10px;padding-top:8px;font-weight:600}
-.ptab td{padding:4px}.ptab input,.ptab select{min-width:90px}.ptab td:first-child input{min-width:160px}
+.ptab td{padding:4px}.ptab td.act{text-align:left;font-size:13px;line-height:1.35;white-space:normal;min-width:190px}.ptab input,.ptab select{min-width:90px}.ptab td:first-child input{min-width:160px}
 a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,#10170f)}
 </style>
 </head>
@@ -79,7 +79,7 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
   <div class="card">
     <h2>Product prices</h2>
     <p class="note">List the seed, fertilizer and chemical products you buy. When you load a seeding or as-applied operation, any product named here is priced spot by spot from the applied rate. Example: P1185 at $300 per 80,000 seeds, 46-0-0 Urea at $0.30 per lb, Glyphosate at $22 per gal.</p>
-    <div class="scroll"><table class="ptab"><thead><tr><th>Product name</th><th>Cost line</th><th>Price $</th><th>per this many units</th><th>Unit</th><th></th></tr></thead><tbody id="prodRows"></tbody></table></div>
+    <div class="scroll"><table class="ptab"><thead><tr><th>Product name</th><th>Cost line</th><th>Price $</th><th>per this many units</th><th>Unit</th><th>Analysis</th><th>Per lb of actual nutrient</th><th></th></tr></thead><tbody id="prodRows"></tbody></table></div>
     <div class="btns"><button id="addProd">Add product</button><a href="#map"><button class="pri">Back to map</button></a></div>
   </div>
 </section>
@@ -247,6 +247,17 @@ function renderCosts(){
     <div class="btns"><button data-add>Add cost line</button></div>
     <div class="tot"><span>Total</span><span>${fmt$(t)}/ac</span></div><div class="note">Break-even yield ${x.price>0?fmt(t/x.price,1):"–"} bu/ac</div></div>`}).join("");
 }
+const codeOf=n=>(String(n).match(/\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2,3}/)||[""])[0];
+// $/lb of each nutrient = $/lb of product / nutrient fraction (whole product price charged to that one nutrient, as dealers quote it).
+function actual(p){const a=String(p.analysis??codeOf(p.name)).split("-").map(Number);if(!(a.length>=3)||a.some(isNaN)||!(p.per>0))return'<span class="note">–</span>';
+  if(p.unit&&!/^\s*(lb|pound)/i.test(p.unit))return'<span class="note">needs price per lb</span>';
+  const lb=p.price/p.per,names=["N","P₂O₅","K₂O","S"];
+  let out=`<span class="note">$${lb.toFixed(4)}/lb product</span><br>`+a.map((v,i)=>v>0?`<b>${names[i]}</b> $${(lb/(v/100)).toFixed(4)}`:"").filter(Boolean).join(" · ");
+  // For products with N plus one other nutrient, credit the N at the cheapest straight-N product listed and charge the rest to the other nutrient.
+  const others=a.map((v,i)=>i>0&&v>0?i:-1).filter(i=>i>0);
+  if(a[0]>0&&others.length===1){const nl=nPrice();if(nl!=null){const rest=lb-a[0]/100*nl;if(rest>0)out+=`<br><span class="note">${names[others[0]]} after N credit at $${nl.toFixed(4)}: <b>$${(rest/(a[others[0]]/100)).toFixed(4)}</b></span>`}}
+  return out}
+function nPrice(){let best=null;for(const q of S.prods){const a=String(q.analysis??codeOf(q.name)).split("-").map(Number);if(a.length<3||a.some(isNaN)||!(a[0]>0)||a.slice(1).some(v=>v>0)||!(q.per>0)||(q.unit&&!/^\s*(lb|pound)/i.test(q.unit)))continue;const v=q.price/q.per/(a[0]/100);if(best==null||v<best)best=v}return best}
 function renderProds(){
   const cats=[...new Set(Object.values(S.crops).flatMap(c=>c.costs.map(x=>x.name)))];
   $("prodRows").innerHTML=S.prods.map((p,i)=>`<tr data-i="${i}"><td><input type="text" data-f="name" value="${esc(p.name)}" placeholder="e.g. P1185" aria-label="Product name"></td>
@@ -254,7 +265,9 @@ function renderProds(){
     <td><div class="money"><input type="number" step="0.01" data-f="price" value="${p.price}" aria-label="Price"></div></td>
     <td><input type="number" data-f="per" value="${p.per}" aria-label="Units per price"></td>
     <td><input type="text" data-f="unit" value="${esc(p.unit||"")}" placeholder="seeds, lb, gal" aria-label="Unit"></td>
-    <td><button class="x" data-del aria-label="Remove product">×</button></td></tr>`).join("")||`<tr><td colspan="6" class="note">No products yet.</td></tr>`;
+    <td><input type="text" data-f="analysis" value="${esc(p.analysis??codeOf(p.name))}" placeholder="N-P-K-S" aria-label="Analysis" style="min-width:110px"></td>
+    <td class="act">${actual(p)}</td>
+    <td><button class="x" data-del aria-label="Remove product">×</button></td></tr>`).join("")||`<tr><td colspan="8" class="note">No products yet.</td></tr>`;
 }
 $("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data-crop]")?.dataset.crop,f=el.dataset.f;if(!k||!f)return;const x=S.crops[k];
   if(f==="price")x.price=+el.value||0;else if(f==="perAc")x.costs[el.dataset.i].perAc=+el.value||0;else if(f==="name")x.costs[el.dataset.i].name=el.value;
@@ -263,7 +276,7 @@ $("cropCols").addEventListener("change",e=>{if(e.target.dataset.f==="name"){rend
 $("cropCols").addEventListener("click",e=>{const k=e.target.closest("[data-crop]")?.dataset.crop;if(!k)return;const x=S.crops[k];
   if(e.target.hasAttribute("data-add")){x.costs.push({name:"New cost",perAc:0})}else if(e.target.dataset.del!=null){x.costs.splice(+e.target.dataset.del,1)}else return;
   save();document.activeElement.blur();renderCosts();renderLayers();renderProds();compute()});
-$("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]"),f=e.target.dataset.f;if(!tr||!f)return;const p=S.prods[tr.dataset.i];p[f]=(f==="price"||f==="per")?(+e.target.value||0):e.target.value;if(f==="per"&&p.per<=0)p.per=1;save();applyProds();compute()});
+$("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]"),f=e.target.dataset.f;if(!tr||!f)return;const p=S.prods[tr.dataset.i];p[f]=(f==="price"||f==="per")?(+e.target.value||0):e.target.value;if(f==="per"&&p.per<=0)p.per=1;save();$("prodRows").querySelectorAll("tr[data-i]").forEach(r=>r.querySelector(".act").innerHTML=actual(S.prods[r.dataset.i]));applyProds();compute()});
 $("prodRows").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;S.prods.splice(+e.target.closest("tr").dataset.i,1);save();renderProds()});
 $("addProd").onclick=()=>{S.prods.push({name:"",cat:"Seed",price:0,per:1,unit:""});save();renderProds();$("prodRows").querySelector("tr:last-child input").focus()};
 // A rate layer whose name mentions a listed product takes that product's price.
