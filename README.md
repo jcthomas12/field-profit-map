@@ -1,4 +1,23 @@
-# Field Profit Map
+# Farm Dashboard
+
+One place for the farm, opening on a Home screen that sums up every tab:
+
+- **Work progress:** planting and harvest by crop and field, from John Deere Operations Center or entered by hand.
+- **Irrigation:** water applied, dates and fertigation for each pivot, with inches and N totals for the season.
+- **Bins:** what's in each bin, room left, and a log of grain in and out. Measure by bushels or grain depth.
+- **Insurance:** guarantee, the yield that triggers a payment, an estimated payment, and due dates.
+  Estimates only: RP pays on the higher of projected and harvest price (capped at twice projected), RP-HPE and YP on projected.
+- **Weather:** National Weather Service forecast and alerts, with daily rain and growing degree units from RCC ACIS (PRISM). U.S. only.
+- **History:** yields by crop, field and year from John Deere, a CSV (`field, year, crop, acres, yield`), or by hand.
+- **Field profit:** the profit map and Inputs pages described below.
+
+Dashboard entries are saved in the browser. **Home > Save backup / Restore backup** moves them, with Inputs, to another device.
+Numbers entered by hand are kept when John Deere data is updated.
+
+The dashboard tabs are in `public/farm.js` and `public/farm.css`, the profit map is in `public/index.html`, and `server.js`
+talks to John Deere and the weather services.
+
+## Field profit map
 
 Turns yield data into per-field profit maps. You enter your crop price and input costs; the app grids each field
 (60 ft cells by default) and colors every spot from money-losing (red) to most profitable (green), with a zone table,
