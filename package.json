@@ -2,7 +2,7 @@
   "name": "field-profit-map",
   "version": "1.0.0",
   "private": true,
-  "description": "Per-field profitability maps from John Deere Operations Center yield data",
+  "description": "Farm dashboard: work progress, bins, insurance, weather, production history and field profit maps",
   "main": "server.js",
   "scripts": {
     "build": "echo 'No build step needed'",

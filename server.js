@@ -1,4 +1,4 @@
-// Field Profit Map server: serves the app and connects it to John Deere Operations Center.
+// Farm Dashboard server: serves the app, connects it to John Deere Operations Center, and fetches weather.
 // No dependencies. Node 18+.
 // Credentials come only from environment variables and never reach the browser.
 "use strict";
@@ -225,6 +225,133 @@ Object.assign(routes, {
   },
 });
 
+// ---------- season summaries for the Work progress and History tabs ----------
+const ACRES = { ac: 1, acre: 1, acres: 1, ha: 2.4710538, m2: 0.000247105 };
+const acresOf = m => {
+  const v = m?.value ?? m?.valueAsDouble, f = ACRES[String(m?.unitId ?? m?.unit ?? "").toLowerCase()];
+  return isFinite(v) && f ? v * f : null;
+};
+// Boils one Deere operation down to what the dashboard keeps: crop, dates, acres covered and bushels.
+function summarize(o) {
+  const ms = o.measurementTypes || [];
+  const areas = ms.map(m => acresOf(m.area)).filter(a => a > 0);
+  const y = ms.find(m => m.measurementName === "HarvestYieldResult") || ms.find(m => m.averageYield || m.yield);
+  const acres = (y && acresOf(y.area)) || (areas.length ? Math.max(...areas) : null);
+  let bu = null;
+  if (y?.yield?.unitId === "bu") bu = y.yield.value;
+  else if (y?.averageYield?.unitId === "bu1ac-1" && acres) bu = y.averageYield.value * acres;
+  return {
+    id: o.id, type: /harvest/i.test(o.fieldOperationType) ? "harvest" : "seeding",
+    season: +o.cropSeason || new Date(o.startDate).getFullYear() || null,
+    crop: o.cropName || "", start: o.startDate || "", end: o.endDate || o.startDate || "", acres, bu,
+  };
+}
+
+Object.assign(routes, {
+  "GET /api/deere/farm-fields": async (req, res, s, url) => {
+    const p = `/organizations/${encodeURIComponent(url.searchParams.get("org"))}/fields`;
+    let fields;
+    try { fields = await deereAll(s, p + "?embed=activeBoundary", 100); }
+    catch (e) { if (e.code) throw e; fields = await deereAll(s, p, 100); } // acres are a bonus; names are enough to go on
+    send(res, 200, fields.filter(f => !f.archived).map(f => {
+      const b = f.activeBoundary || (f.boundaries || []).find(b => b.active);
+      return { id: f.id, name: f.name, acres: acresOf(b?.workableArea) || acresOf(b?.area) };
+    }));
+  },
+
+  // Planting and harvest for one field, for one season or (without a season) every season on record.
+  "GET /api/deere/summary": async (req, res, s, url) => {
+    const q = k => encodeURIComponent(url.searchParams.get(k) || "");
+    const base = `/organizations/${q("org")}/fields/${q("field")}/fieldOperations?embed=measurementTypes${q("season") ? "&cropSeason=" + q("season") : ""}`;
+    const ops = [];
+    for (const type of ["SEEDING", "HARVEST"]) ops.push(...await deereAll(s, `${base}&fieldOperationType=${type}`, 50));
+    send(res, 200, ops.filter(o => /seed|harvest/i.test(o.fieldOperationType || "")).map(summarize));
+  },
+});
+
+// ---------- weather (National Weather Service forecast, RCC ACIS daily rain and temperature) ----------
+const cache = new Map(); // key -> { at, body }
+async function cached(key, minutes, load) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < minutes * 60000) return hit.body;
+  const body = await load();
+  if (cache.size > 200) cache.clear();
+  cache.set(key, { at: Date.now(), body });
+  return body;
+}
+async function getJson(url, opts = {}) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(20000), ...opts, headers: { "User-Agent": "farm-dashboard", Accept: "application/geo+json, application/json", ...(opts.headers || {}) } });
+  if (!r.ok) throw Object.assign(new Error(`${new URL(url).hostname} answered ${r.status}`), { status: r.status });
+  return r.json();
+}
+// Reads lat/lon from the query, rounded to the 4 decimals the Weather Service accepts.
+function point(url) {
+  const [lat, lon] = ["lat", "lon"].map(k => parseFloat(url.searchParams.get(k)));
+  if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return null;
+  return { lat: +lat.toFixed(4), lon: +lon.toFixed(4) };
+}
+
+Object.assign(routes, {
+  "GET /api/zip/:zip": async (req, res, s, url, zip) => {
+    if (!/^\d{5}$/.test(zip)) return send(res, 400, "Enter a 5-digit ZIP code.", "text/plain");
+    try {
+      const j = await cached("zip" + zip, 1440, () => getJson("https://api.zippopotam.us/us/" + zip));
+      const p = j.places[0];
+      send(res, 200, { name: `${p["place name"]}, ${p["state abbreviation"]}`, lat: +p.latitude, lon: +p.longitude });
+    } catch (e) {
+      send(res, e.status === 404 ? 404 : 502, e.status === 404 ? "That ZIP code wasn't found." : "The ZIP code lookup isn't answering. Enter latitude and longitude instead.", "text/plain");
+    }
+  },
+
+  "GET /api/weather": async (req, res, s, url) => {
+    const p = point(url);
+    if (!p) return send(res, 400, "Bad location", "text/plain");
+    try {
+      send(res, 200, await cached(`wx${p.lat},${p.lon}`, 20, async () => {
+        const at = await getJson(`https://api.weather.gov/points/${p.lat},${p.lon}`);
+        const [fc, al] = await Promise.allSettled([
+          getJson(at.properties.forecast),
+          getJson(`https://api.weather.gov/alerts/active?point=${p.lat},${p.lon}`),
+        ]);
+        if (fc.status === "rejected") throw fc.reason;
+        return {
+          periods: fc.value.properties.periods.map(d => ({
+            name: d.name, day: d.isDaytime, start: d.startTime, temp: d.temperature, rain: d.probabilityOfPrecipitation?.value ?? null,
+            wind: d.windSpeed, dir: d.windDirection, short: d.shortForecast, detail: d.detailedForecast,
+          })),
+          alertsOk: al.status === "fulfilled",
+          alerts: al.status === "fulfilled" ? al.value.features.map(f => ({ event: f.properties.event, headline: f.properties.headline, expires: f.properties.ends || f.properties.expires })) : [],
+        };
+      }));
+    } catch (e) {
+      console.error("weather:", e.message);
+      send(res, 502, e.status === 404 ? "The National Weather Service has no forecast for that location. It covers the U.S. only." : "The National Weather Service isn't answering right now. Try again in a few minutes.", "text/plain");
+    }
+  },
+
+  // Daily rain (in) and high/low (F) for the location's grid cell, from `start` through yesterday.
+  "GET /api/rain": async (req, res, s, url) => {
+    const p = point(url), start = url.searchParams.get("start") || "";
+    if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return send(res, 400, "Bad request", "text/plain");
+    const end = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    try {
+      send(res, 200, await cached(`rain${p.lat},${p.lon},${start},${end}`, 180, async () => {
+        const j = await getJson("https://data.rcc-acis.org/GridData", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ loc: `${p.lon},${p.lat}`, grid: "21", sdate: start, edate: end, output: "json",
+            elems: [{ name: "pcpn", interval: "dly", units: "inch" }, { name: "maxt", interval: "dly", units: "degreeF" }, { name: "mint", interval: "dly", units: "degreeF" }] }),
+        });
+        if (j.error) throw new Error("ACIS: " + j.error);
+        const num = v => { const n = parseFloat(v); return isFinite(n) && n > -99 ? n : null; };
+        return j.data.map(d => ({ date: d[0], rain: num(d[1]), hi: num(d[2]), lo: num(d[3]) }));
+      }));
+    } catch (e) {
+      console.error("rain:", e.message);
+      send(res, 502, "Rainfall records aren't available right now. Try again later.", "text/plain");
+    }
+  },
+});
+
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml" };
 
 http.createServer(async (req, res) => {
@@ -246,4 +373,4 @@ http.createServer(async (req, res) => {
     console.error(e);
     send(res, e.code === 401 ? 401 : e.code === 403 ? 403 : 500, e.message || "Server error", "text/plain");
   }
-}).listen(PORT, "0.0.0.0", () => console.log(`Field Profit Map on ${BASE_URL} (Deere API: ${API}, configured: ${!!(CLIENT_ID && CLIENT_SECRET)})`));
+}).listen(PORT, "0.0.0.0", () => console.log(`Farm Dashboard on ${BASE_URL} (Deere API: ${API}, configured: ${!!(CLIENT_ID && CLIENT_SECRET)})`));

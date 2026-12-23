@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Field Profit Map</title>
-<meta name="claude:search" content="A field profitability mapping tool for farmers. Load yield files exported from John Deere Operations Center (shapefile zip, GeoJSON or CSV), enter crop price and input costs, and see a grid map of each field colored from money-losing to most profitable spots, with zone tables and a profit histogram. Works like a precision-ag profit or ROI map.">
+<title>Farm Dashboard</title>
+<meta name="claude:search" content="A farm dashboard with planting and harvest progress, bin storage, crop insurance, weather, production history and field profit maps. Load yield files exported from John Deere Operations Center (shapefile zip, GeoJSON or CSV), enter crop price and input costs, and see a grid map of each field colored from money-losing to most profitable spots, with zone tables and a profit histogram. Works like a precision-ag profit or ROI map.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -71,9 +71,15 @@ th{color:var(--mute);font-weight:600}
 .ptab td{padding:4px}.ptab td.act{text-align:left;font-size:13px;line-height:1.35;white-space:normal;min-width:190px}.ptab input,.ptab select{min-width:90px}.ptab td:first-child input{min-width:160px}
 a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,#10170f)}
 </style>
+<link rel="stylesheet" href="farm.css">
 </head>
 <body>
-<header><h1>Field profit map</h1><nav class="nav"><a href="#map" id="navMap">Map</a><a href="#inputs" id="navInputs">Inputs</a></nav><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
+<div class="top"><a class="brand" href="#home">Farm dashboard</a>
+<nav class="tabbar" id="tabbar" aria-label="Dashboard"><a href="#home">Home</a><a href="#work">Work progress</a><a href="#irrigation">Irrigation</a><a href="#bins">Bins</a><a href="#insurance">Insurance</a><a href="#weather">Weather</a><a href="#history">History</a><a href="#map" data-also="inputs">Field profit</a></nav></div>
+<main class="page" id="farmPage"></main>
+<dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<div id="ftip" role="status"></div>
+<header id="profitHead" hidden><h1>Field profit</h1><nav class="nav" aria-label="Field profit"><a href="#map" id="navMap">Map</a><a href="#inputs" id="navInputs">Inputs</a></nav><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
 <section id="inputsPage" class="ipage" hidden>
   <p class="sub">Enter your prices once here. The map uses the column that matches each field's crop.</p>
   <div class="cols" id="cropCols"></div>
@@ -84,7 +90,7 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
     <div class="btns"><button id="addProd">Add product</button><a href="#map"><button class="pri">Back to map</button></a></div>
   </div>
 </section>
-<div class="wrap" id="mapPage">
+<div class="wrap" id="mapPage" hidden>
 <aside>
   <div class="card" id="deere" hidden>
     <h2>John Deere Operations Center</h2>
@@ -320,8 +326,10 @@ function prodMatch(p,name){const n=name.toLowerCase(),pn=p.name.trim().toLowerCa
   return word(pn)||(code&&word(pn.replace(code[0],"").trim()))}
 function applyProds(){let hit=false;for(const L of layers){if(L.role!=="input")continue;const p=S.prods.find(p=>prodMatch(p,L.name));
   if(p){Object.assign(L,{cat:p.cat,price:p.price,per:p.per||1,prod:p.name});hit=true}}if(hit)renderLayers()}
-function route(){const inp=location.hash==="#inputs";$("inputsPage").hidden=!inp;$("mapPage").hidden=inp;
-  $("navMap").toggleAttribute("aria-current",!inp);$("navInputs").toggleAttribute("aria-current",inp);if(inp){$("navInputs").setAttribute("aria-current","page");document.activeElement?.blur?.();renderCosts();renderProds()}else{$("navMap").setAttribute("aria-current","page");setTimeout(()=>{fitView();drawHist()},0)}}
+// The dashboard's own tabs live in farm.js; this shows or hides the profit map and Inputs pages.
+function route(){const inp=location.hash==="#inputs",map=location.hash==="#map";$("inputsPage").hidden=!inp;$("mapPage").hidden=!map;$("profitHead").hidden=!inp&&!map;
+  for(const[id,on]of[["navMap",map],["navInputs",inp]])on?$(id).setAttribute("aria-current","page"):$(id).removeAttribute("aria-current");
+  if(inp){document.activeElement?.blur?.();renderCosts();renderProds()}else if(map)setTimeout(()=>{fitView();drawHist()},0)}
 addEventListener("hashchange",route);
 for(const k of ["cell","minpts"]){$(k).value=S[k];$(k).addEventListener("input",()=>{S[k]=+$(k).value||DEF[k];save();compute()})}
 $("clean").checked=S.clean;$("clean").addEventListener("change",()=>{S.clean=$("clean").checked;save();compute()});
@@ -573,7 +581,10 @@ async function jdLoad(b){b.disabled=true;const t0=Date.now();
 renderCosts();renderLayers();fillFieldSel();route();
 jdInit();
 if(!layers.length)demo();
+// What the dashboard tabs read from the Inputs page.
+window.fieldProfit={crops:()=>Object.entries(S.crops).map(([key,c])=>({key,label:CROPS[key],price:c.price,cost:totOf(c)})),cropKey:cropOf};
 }
 </script>
+<script src="farm.js"></script>
 </body>
 </html>
