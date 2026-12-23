@@ -5,10 +5,14 @@
   "description": "Farm dashboard: work progress, bins, insurance, weather, production history and field profit maps",
   "main": "server.js",
   "scripts": {
-    "build": "echo 'No build step needed'",
-    "start": "node server.js"
+    "build": "npm ci --omit=dev",
+    "start": "node server.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

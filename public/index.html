@@ -166,7 +166,7 @@ S.bids=S.bids||[];for(const B of BIDS)if(!S.bids.includes(B.id)){for(const it of
 try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
 const P=()=>S.crops[S.tab]||S.crops.corn;
 const cropOf=name=>/corn|maize/i.test(name)?"corn":/soy|bean/i.test(name)?"soy":"other";
-const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}};
+const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}window.dispatchEvent(new Event("inputs-saved"))};
 let layers=[];   // {id,name,pts:[{lon,lat,p}],cols,role,col,cat,price,per,demo}
 let view="profit",result=null,lid=0;
 
@@ -582,9 +582,15 @@ renderCosts();renderLayers();fillFieldSel();route();
 jdInit();
 if(!layers.length)demo();
 // What the dashboard tabs read from the Inputs page.
-window.fieldProfit={crops:()=>Object.entries(S.crops).map(([key,c])=>({key,label:CROPS[key],price:c.price,cost:totOf(c)})),cropKey:cropOf};
+window.fieldProfit={crops:()=>Object.entries(S.crops).map(([key,c])=>({key,label:CROPS[key],price:c.price,cost:totOf(c)})),cropKey:cropOf,
+  // For syncing: a copy of the Inputs, and a way to swap in newer ones from another device.
+  get:()=>{const c=structuredClone(S);delete c.tab;return c},
+  set:v=>{Object.assign(S,structuredClone(v));try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
+    if($("inputsPage").contains(document.activeElement))document.activeElement.blur();
+    for(const k of["cell","minpts"])$(k).value=S[k];$("clean").checked=S.clean;renderCosts();renderProds();applyProds();renderLayers();compute()}};
 }
 </script>
+<script src="sync.js"></script>
 <script src="farm.js"></script>
 </body>
 </html>

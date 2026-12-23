@@ -1,5 +1,5 @@
 // Farm Dashboard server: serves the app, connects it to John Deere Operations Center, and fetches weather.
-// No dependencies. Node 18+.
+// Node 18+. The only dependency is pg, used when DATABASE_URL turns on syncing between devices.
 // Credentials come only from environment variables and never reach the browser.
 "use strict";
 const http = require("http");
@@ -352,6 +352,85 @@ Object.assign(routes, {
   },
 });
 
+// ---------- syncing the farm's data between devices ----------
+// One shared document, opened with FARM_PASSCODE and stored in Postgres. Devices merge changes themselves and save
+// against the version they last read, so a save based on old data is refused (409) instead of overwriting newer data.
+const PASSCODE = process.env.FARM_PASSCODE || "";
+const SYNC_READY = !!process.env.DATABASE_URL && PASSCODE.length >= 8;
+if ((process.env.DATABASE_URL || PASSCODE) && !SYNC_READY) console.warn("Syncing is off: it needs DATABASE_URL and a FARM_PASSCODE of at least 8 characters.");
+const FARM_COOKIE = "farm_auth", FARM_DAYS = 180;
+let pool = null, tables = null, latest = null; // latest: { version, data, at }, so checks for changes rarely wake the database
+
+async function db(sql, params) {
+  if (!pool) {
+    const { Pool } = require("pg");
+    pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3, idleTimeoutMillis: 10000, connectionTimeoutMillis: 15000 });
+    pool.on("error", e => console.error("database:", e.message));
+  }
+  tables ||= pool.query(`CREATE TABLE IF NOT EXISTS farm_data (id text PRIMARY KEY, version integer NOT NULL, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE IF NOT EXISTS farm_daily (day date PRIMARY KEY, version integer NOT NULL, data jsonb NOT NULL)`).catch(e => { tables = null; throw e; });
+  await tables;
+  return pool.query(sql, params);
+}
+async function readFarm() {
+  if (!latest || Date.now() - latest.at > 600000) {
+    const row = (await db("SELECT version, data FROM farm_data WHERE id = 'farm'")).rows[0];
+    latest = { version: row?.version || 0, data: row?.data || null, at: Date.now() };
+  }
+  return latest;
+}
+// The cookie is an expiry date signed with the passcode, so changing the passcode signs every device out.
+const sign = exp => crypto.createHmac("sha256", crypto.createHash("sha256").update("farm:" + PASSCODE).digest()).update(String(exp)).digest("hex");
+const same = (a, b) => crypto.timingSafeEqual(crypto.createHash("sha256").update(a).digest(), crypto.createHash("sha256").update(b).digest());
+function farmUser(req) {
+  const [exp, sig] = (cookies(req)[FARM_COOKIE] || "").split(".");
+  return SYNC_READY && +exp > Date.now() && !!sig && same(sig, sign(exp));
+}
+const farmCookie = (value, age) => `${FARM_COOKIE}=${value}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${age}${SECURE ? "; Secure" : ""}`;
+async function readBody(req, limit) {
+  const parts = []; let size = 0;
+  for await (const c of req) { if ((size += c.length) > limit) throw Object.assign(new Error("Too much data"), { code: 413 }); parts.push(c); }
+  try { return JSON.parse(Buffer.concat(parts).toString("utf8")); } catch (e) { throw Object.assign(new Error("Bad request"), { code: 400 }); }
+}
+let wrong = []; // times of recent wrong passcodes, from anyone
+
+Object.assign(routes, {
+  "GET /api/farm/status": async (req, res) => send(res, 200, { ready: SYNC_READY, signedIn: farmUser(req) }),
+
+  "POST /api/farm/login": async (req, res) => {
+    if (!SYNC_READY) return send(res, 404, "Syncing isn't set up on this server.", "text/plain");
+    const { passcode } = await readBody(req, 2000);
+    wrong = wrong.filter(t => Date.now() - t < 900000);
+    if (wrong.length >= 15) return send(res, 429, "Too many wrong tries. Wait 15 minutes and try again.", "text/plain");
+    if (!same(String(passcode || ""), PASSCODE)) { wrong.push(Date.now()); return send(res, 403, "That passcode isn't right.", "text/plain"); }
+    const exp = Date.now() + FARM_DAYS * 86400000;
+    res.appendHeader("Set-Cookie", farmCookie(`${exp}.${sign(exp)}`, FARM_DAYS * 86400));
+    send(res, 200, { ok: true });
+  },
+  "POST /api/farm/logout": async (req, res) => { res.appendHeader("Set-Cookie", farmCookie("", 0)); send(res, 200, { ok: true }); },
+
+  "GET /api/farm/data": async (req, res, s, url) => {
+    if (!farmUser(req)) return send(res, 401, "Not signed in", "text/plain");
+    const cur = await readFarm();
+    send(res, 200, +url.searchParams.get("have") === cur.version && cur.version ? { version: cur.version, same: true } : { version: cur.version, data: cur.data });
+  },
+
+  "PUT /api/farm/data": async (req, res) => {
+    if (!farmUser(req)) return send(res, 401, "Not signed in", "text/plain");
+    const { version, data } = await readBody(req, 8e6);
+    if (!Number.isInteger(version) || !data?.farm || !["fields", "recs", "bins", "pols", "dates", "water", "pivots"].every(k => Array.isArray(data.farm[k]))) return send(res, 400, "Bad request", "text/plain");
+    // Keep each day's starting copy for 30 days, in case something needs to be brought back.
+    if (version) await db("INSERT INTO farm_daily SELECT current_date, version, data FROM farm_data WHERE id = 'farm' ON CONFLICT DO NOTHING");
+    const saved = version
+      ? await db("UPDATE farm_data SET version = version + 1, data = $2, updated_at = now() WHERE id = 'farm' AND version = $1 RETURNING version", [version, JSON.stringify(data)])
+      : await db("INSERT INTO farm_data (id, version, data) VALUES ('farm', 1, $1) ON CONFLICT DO NOTHING RETURNING version", [JSON.stringify(data)]);
+    if (!saved.rows.length) { latest = null; return send(res, 409, "Changed on another device", "text/plain"); }
+    latest = { version: saved.rows[0].version, data, at: Date.now() };
+    db("DELETE FROM farm_daily WHERE day < current_date - 30").catch(e => console.error("database:", e.message));
+    send(res, 200, { version: latest.version });
+  },
+});
+
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml" };
 
 http.createServer(async (req, res) => {
@@ -371,6 +450,7 @@ http.createServer(async (req, res) => {
     send(res, 200, fs.readFileSync(fp), MIME[path.extname(fp)] || "application/octet-stream");
   } catch (e) {
     console.error(e);
-    send(res, e.code === 401 ? 401 : e.code === 403 ? 403 : 500, e.message || "Server error", "text/plain");
+    const known = [400, 401, 403, 413].includes(e.code);
+    send(res, known ? e.code : 500, url.pathname.startsWith("/api/farm/") && !known ? "The farm database isn't answering." : e.message || "Server error", "text/plain");
   }
 }).listen(PORT, "0.0.0.0", () => console.log(`Farm Dashboard on ${BASE_URL} (Deere API: ${API}, configured: ${!!(CLIENT_ID && CLIENT_SECRET)})`));
