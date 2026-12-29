@@ -20,7 +20,7 @@ const THIS_YEAR = new Date().getFullYear();
 // ---------- saved data ----------
 const KEY = "farm-dash";
 const blank = () => ({
-  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [],
+  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [],
   pivots: [{ id: "sidehill", name: "Sidehill Pivot", acres: null, crop: "" }, { id: "creek", name: "Creek Pivot", acres: null, crop: "" }],
   // Usual dates for spring-planted corn and soybeans; editable, since they vary by county and crop.
   dates: [
@@ -66,10 +66,13 @@ function avgYield(recs) {
 const cropsIn = recs => [...new Set(recs.map(r => r.crop).filter(Boolean))].sort((a, b) => sum(recs.filter(r => r.crop === b), r => r.acres) - sum(recs.filter(r => r.crop === a), r => r.acres));
 const yearsWith = f => [...new Set(D.recs.filter(f).map(r => r.year))].sort((a, b) => b - a);
 const allCrops = () => [...new Set(["Corn", "Soybeans", ...D.recs.map(r => r.crop), ...D.bins.map(b => b.crop), ...D.pols.map(p => p.crop)].filter(Boolean))];
-function fieldNamed(name, acres) {
+// Finds a field by name or adds it. Naming a deleted field again brings it back for that year.
+function fieldNamed(name, acres, year) {
   let f = D.fields.find(f => f.name.trim().toLowerCase() === name.trim().toLowerCase());
   if (!f) { f = { id: uid(), name: name.trim(), acres: acres || null }; D.fields.push(f); }
-  f.hidden = false;
+  if (year >= THIS_YEAR) f.hidden = false;
+  if (f.gone) f.gone = false;
+  if (dropped(f, year)) { f.skip = (f.skip || []).filter(y => y !== year); if (year >= f.skipFrom) f.skipFrom = null; }
   if (!f.acres && acres) f.acres = acres;
   return f;
 }
@@ -77,6 +80,21 @@ const priceFor = crop => {
   const fp = window.fieldProfit; if (!fp || !crop) return null;
   const key = fp.cropKey(crop); return key === "other" ? null : fp.crops().find(c => c.key === key)?.price ?? null;
 };
+
+// Deleted fields: gone = everywhere, skipFrom = that year and later, skip = single years. John Deere fields keep this
+// marker so the next update doesn't bring them back.
+const dropped = (f, year) => !!f.gone || (f.skipFrom && year >= f.skipFrom) || !!f.skip?.includes(year);
+
+// ---------- tillage and spraying: entries belong to a field and year, whether or not a crop is chosen ----------
+const TOOLS = ["Salford RTS", "Salford Extreme", "Rolling", "Chisel plow", "Other"], PASSES = [1, 2, 3, 4];
+const opsFor = (fieldId, year, kind) => D.ops.filter(o => o.fieldId === fieldId && o.year === year && o.kind === kind);
+const opName = o => o.kind === "spray" ? "Pass " + o.what : o.what === "Other" && o.note ? o.note : o.what;
+// The id is built from what the entry is, so the same entry made on two devices is one entry.
+function setOps(fieldId, year, kind, list) {
+  D.ops = D.ops.filter(o => !(o.fieldId === fieldId && o.year === year && o.kind === kind));
+  for (const o of list) D.ops.push({ id: [fieldId, year, kind, o.what].join("_"), fieldId, year, kind, ...o });
+}
+const fieldAcres = (fieldId, year) => sum(recsFor(year).filter(r => r.fieldId === fieldId), r => r.acres) || byId(D.fields, fieldId)?.acres || 0;
 
 // ---------- small pieces ----------
 const empty = (title, text, buttons = "") => `<div class="empty"><b>${title}</b>${text}${buttons ? `<div class="btns">${buttons}</div>` : ""}</div>`;
@@ -100,31 +118,36 @@ document.addEventListener("pointermove", e => {
 });
 
 // One dialog for every form. fields: [{ k, label, type, value, options, list, full, hint, required, min }]
-function form({ title, intro, fields, submit = "Save", onSave, onDelete, deleteLabel = "Delete" }) {
+// extra: { label, run } adds a second button that leads somewhere else. A field of type "html" is drawn as given, and
+// onSave gets the form element to read it.
+function form({ title, intro, fields, submit = "Save", onSave, onDelete, deleteLabel = "Delete", extra }) {
   const input = f => {
     const id = "f_" + f.k, common = `id="${id}" name="${f.k}"${f.required ? " required" : ""}`;
+    if (f.type === "html") return f.html;
     if (f.type === "select") return `<select ${common}>${f.options.map(o => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}"${String(v) === String(f.value ?? "") ? " selected" : ""}>${esc(l)}</option>`; }).join("")}</select>`;
     if (f.type === "check") return `<label><input type="checkbox" ${common}${f.value ? " checked" : ""}> ${f.label}</label>`;
     return `<input type="${f.type || "text"}" ${common} value="${esc(f.value ?? "")}"${f.type === "number" ? ` step="any" min="${f.min ?? 0}" inputmode="decimal"` : ""}${f.max ? ` max="${f.max}"` : ""}${f.list ? ` list="${id}_l"` : ""} autocomplete="off">${f.list ? `<datalist id="${id}_l">${f.list.map(v => `<option value="${esc(v)}">`).join("")}</datalist>` : ""}`;
   };
   dlg.innerHTML = `<h2 id="dlgTitle">${esc(title)}</h2>${intro ? `<p class="note" style="margin:0 0 6px">${intro}</p>` : ""}<form method="dialog">
-    ${fields.map(f => `<div class="${f.full || f.type === "check" ? "full" : ""}">${f.type === "check" ? "" : `<label for="f_${f.k}">${f.label}</label>`}${input(f)}${f.hint ? `<div class="note">${f.hint}</div>` : ""}</div>`).join("")}
+    ${fields.map(f => `<div class="${f.full || f.type === "check" || f.type === "html" ? "full" : ""}">${f.type === "check" || f.type === "html" ? "" : `<label for="f_${f.k}">${f.label}</label>`}${input(f)}${f.hint ? `<div class="note">${f.hint}</div>` : ""}</div>`).join("")}
     <p class="err full" role="alert"></p>
-    <div class="btns full">${onDelete ? `<button type="button" class="del">${deleteLabel}</button>` : ""}<button type="button" data-cancel>Cancel</button><button class="pri">${submit}</button></div></form>`;
+    <div class="btns full">${onDelete ? `<button type="button" class="del">${deleteLabel}</button>` : ""}${extra ? `<button type="button" class="del" data-extra>${extra.label}</button>` : ""}<button type="button" data-cancel>Cancel</button><button class="pri">${submit}</button></div></form>`;
   const f = dlg.querySelector("form");
   f.onsubmit = e => {
     e.preventDefault();
     const v = {};
     for (const d of fields) {
+      if (d.type === "html") continue;
       const el = f.elements[d.k];
       v[d.k] = d.type === "check" ? el.checked : d.type === "number" ? (el.value === "" ? null : +el.value) : el.value.trim();
     }
-    const err = onSave(v);
+    const err = onSave(v, f);
     if (err) { f.querySelector(".err").textContent = err; return; }
     save(); dlg.close(); render();
   };
   f.querySelector("[data-cancel]").onclick = () => dlg.close();
-  const del = f.querySelector(".del");
+  if (extra) f.querySelector("[data-extra]").onclick = () => { dlg.close(); extra.run(); };
+  const del = f.querySelector(".del:not([data-extra])");
   if (del) del.onclick = () => {
     if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = "Tap again to delete"; return; }
     onDelete(); save(); dlg.close(); render();
@@ -236,7 +259,7 @@ async function deereSync(all) {
       }
       f.name = jf.name; if (jf.acres) f.acres = +jf.acres.toFixed(1);
       return f;
-    });
+    }).filter(f => !f.gone);
     const queue = [...jobs];
     const worker = async () => {
       for (let f; !firstError.startsWith("Not signed in") && (f = queue.shift());) {
@@ -272,6 +295,7 @@ function mergeOps(f, ops) {
   }
   let kept = 0;
   for (const g of groups.values()) {
+    if (dropped(f, g.year)) continue;
     const single = [...groups.values()].filter(x => x.year === g.year).length === 1;
     let r = D.recs.find(r => r.fieldId === f.id && r.year === g.year && r.crop === g.crop);
     if (!r) { r = { id: uid(), fieldId: f.id, year: g.year, crop: g.crop }; D.recs.push(r); }
@@ -428,21 +452,28 @@ const pages = {
 
   work() {
     const y = view.year, recs = recsFor(y);
-    const used = new Set(recs.map(r => r.fieldId)), open = D.fields.filter(f => !f.hidden && !used.has(f.id));
+    const used = new Set(recs.map(r => r.fieldId)), open = D.fields.filter(f => !f.hidden && !dropped(f, y) && !used.has(f.id));
     const years = [...new Set([THIS_YEAR + 1, THIS_YEAR, y, ...yearsWith(() => true)])].sort((a, b) => b - a);
     const crops = cropsIn(recs);
     const bars = f => crops.map(c => { const l = recs.filter(r => r.crop === c); return meter(c, sum(l, f), sum(l, r => r.acres)); }).join("");
     const rank = r => r.harvDate ? 2 : isPlanted(r) ? 1 : 0;
     const rows = [...recs].sort((a, b) => rank(a) - rank(b) || fieldName(a).localeCompare(fieldName(b)));
-    return `<div class="phead"><h1>Work progress</h1><div class="btns"><select data-act="year" aria-label="Crop year">${years.map(v => `<option${v === y ? " selected" : ""}>${v}</option>`).join("")}</select><button data-act="addrec">Add field or crop</button></div></div>
+    // Tillage and spraying acres, out of every acre on this year's list.
+    const ids = [...new Set([...recs.map(r => r.fieldId), ...open.map(f => f.id)])], allAc = sum(ids, id => fieldAcres(id, y));
+    const workBars = (kind, whats) => whats.map(w => { const l = D.ops.filter(o => o.year === y && o.kind === kind && o.what === w && ids.includes(o.fieldId)); return l.length ? meter(kind === "spray" ? "Pass " + w : w, sum(l, o => fieldAcres(o.fieldId, y)), allAc) : ""; }).join("");
+    const till = workBars("till", TOOLS), spray = workBars("spray", PASSES);
+    const opCell = (kind, label, id, name) => { const l = opsFor(id, y, kind); return `<td class="l" data-l="${label}"><button class="ops" data-act="${kind}" data-id="${id}" aria-label="${label}, ${esc(name)}">${l.length ? l.map(o => `<span>${esc(opName(o))}${o.date ? ` <small>${shortDate(o.date)}</small>` : ""}</span>`).join("") : "Add"}</button></td>`; };
+    const undo = (r, what) => ` <button class="link undo" data-act="undo" data-what="${what}" data-id="${r.id}" aria-label="Undo ${what}, ${esc(fieldName(r))}">Undo</button>`;
+    return `<div class="phead"><h1>Work progress</h1><div class="btns"><select data-act="year" aria-label="Crop year">${years.map(v => `<option${v === y ? " selected" : ""}>${v}</option>`).join("")}</select><button data-act="addrec">Add field or crop</button>${rows.length || open.length ? `<button data-act="delfields">Delete fields</button>` : ""}</div></div>
       ${deereBox(false)}
       ${crops.length ? `<div class="pair"><div class="card"><h2>Planting</h2>${bars(plantedAc)}</div><div class="card"><h2>Harvest</h2>${bars(harvAc)}</div></div>` : ""}
-      <div class="card"><h2>${y} fields</h2>${rows.length || open.length ? `<div class="tbl"><table><thead><tr><th>Field</th><th class="l desk">Crop</th><th class="desk">Acres</th><th class="l">Planted</th><th class="l">Harvested</th><th>Yield</th></tr></thead><tbody>
+      ${till || spray ? `<div class="pair">${till ? `<div class="card"><h2>Tillage</h2>${till}</div>` : ""}${spray ? `<div class="card"><h2>Spraying</h2>${spray}</div>` : ""}</div>` : ""}
+      <div class="card"><h2>${y} fields</h2>${rows.length || open.length ? `<div class="tbl"><table class="work"><thead><tr><th>Field</th><th class="l desk">Crop</th><th class="desk">Acres</th><th class="l">Tillage</th><th class="l">Planted</th><th class="l">Spraying</th><th class="l">Harvested</th><th>Yield</th></tr></thead><tbody>
         ${rows.map(r => `<tr><td><button class="link" data-act="rec" data-id="${r.id}">${esc(fieldName(r))}</button><div class="phone note">${esc(r.crop)}, ${num(r.acres, 1)} ac</div></td><td class="l desk">${esc(r.crop)}</td><td class="desk">${r.acres ? num(r.acres, 1) : "–"}</td>
-          <td class="l">${r.plantDate ? shortDate(r.plantDate) + partial(r.plantAc, r.acres) : r.harvDate ? "Yes" : `<button data-act="planted" data-id="${r.id}">Planted today</button>`}</td>
-          <td class="l">${r.harvDate ? shortDate(r.harvDate) + partial(r.harvAc, r.acres) : isPlanted(r) ? `<button data-act="harvested" data-id="${r.id}">Record harvest</button>` : "–"}</td><td>${yieldOf(r) != null ? num(yieldOf(r), 1) + " bu" : "–"}</td></tr>`).join("")}
-        ${open.sort((a, b) => a.name.localeCompare(b.name)).map(f => `<tr><td>${esc(f.name)}</td><td class="l desk">–</td><td class="desk">${f.acres ? num(f.acres, 1) : "–"}</td><td class="l"><button data-act="setcrop" data-id="${f.id}">Choose crop</button></td><td class="l">–</td><td>–</td></tr>`).join("")}
-        </tbody></table></div><p class="note" style="margin:10px 0 0">A field counts as finished once 90% of its acres are logged. Tap a field name to correct anything.</p>`
+          ${opCell("till", "Tillage", r.fieldId, fieldName(r))}<td class="l" data-l="Planted">${r.plantDate ? shortDate(r.plantDate) + partial(r.plantAc, r.acres) + (r.harvDate ? "" : undo(r, "planted")) : r.harvDate ? "Yes" : `<button data-act="planted" data-id="${r.id}">Planted today</button>`}</td>
+          ${opCell("spray", "Spraying", r.fieldId, fieldName(r))}<td class="l" data-l="Harvested">${r.harvDate ? shortDate(r.harvDate) + partial(r.harvAc, r.acres) + undo(r, "harvested") : isPlanted(r) ? `<button data-act="harvested" data-id="${r.id}">Record harvest</button>` : "–"}</td><td data-l="Yield">${yieldOf(r) != null ? num(yieldOf(r), 1) + " bu" : "–"}</td></tr>`).join("")}
+        ${open.sort((a, b) => a.name.localeCompare(b.name)).map(f => `<tr><td><button class="link" data-act="setcrop" data-id="${f.id}">${esc(f.name)}</button>${f.acres ? `<div class="phone note">${num(f.acres, 1)} ac</div>` : ""}</td><td class="l desk">–</td><td class="desk">${f.acres ? num(f.acres, 1) : "–"}</td>${opCell("till", "Tillage", f.id, f.name)}<td class="l" data-l="Planted"><button data-act="setcrop" data-id="${f.id}">Choose crop</button></td>${opCell("spray", "Spraying", f.id, f.name)}<td class="l" data-l="Harvested">–</td><td data-l="Yield">–</td></tr>`).join("")}
+        </tbody></table></div><p class="note" style="margin:10px 0 0">A field counts as finished once 90% of its acres are logged. Tap a field name to correct or delete it.</p>`
         : empty("No fields yet", deere?.configured ? "Update from John Deere above, or add a field by hand." : "Add a field with its acres and crop to start tracking.", `<button class="pri" data-act="addrec">Add a field</button>`)}</div>`;
   },
 
@@ -524,6 +555,8 @@ const markEdited = (r, keys) => { r.edits = [...new Set([...(r.edits || []), ...
 
 function recForm(r, preset = {}) {
   const isNew = !r, f = r && fieldOf(r), v = { ...(r || {}), ...preset };
+  // In Work progress, deleting means the field; elsewhere, or when the field has two crops this year, just this entry.
+  const target = tab() === "work" ? f || preset.field : null, twoCrops = r && recsFor(r.year).filter(o => o.fieldId === r.fieldId).length > 1;
   form({
     title: isNew ? preset.title || "Add field or crop" : `${f?.name}, ${r.year}`,
     intro: r?.src === "jd" ? "From John Deere. Later updates will leave anything you change here alone." : "",
@@ -535,14 +568,13 @@ function recForm(r, preset = {}) {
       { k: "plantDate", label: "Planted (last day)", type: "date", value: v.plantDate }, { k: "plantAc", label: "Acres planted, if not all", type: "number", value: v.plantAc },
       { k: "harvDate", label: "Harvested (last day)", type: "date", value: v.harvDate }, { k: "harvAc", label: "Acres harvested, if not all", type: "number", value: v.harvAc },
       { k: "bu", label: "Total bushels", type: "number", value: v.bu }, { k: "yld", label: "or yield (bu/ac)", type: "number", value: "", hint: "Fill in either one." },
-      ...(isNew ? [] : [{ k: "hide", label: "No longer farming this field (leave it out of other years)", type: "check", value: f?.hidden }]),
     ],
     onSave: x => {
       if (!(x.acres > 0)) return "Enter the acres.";
-      const crop = cropLabel(x.crop), fld = isNew ? fieldNamed(x.name, x.acres) : f;
+      const crop = cropLabel(x.crop), fld = isNew ? fieldNamed(x.name, x.acres, x.year) : f;
       const clash = D.recs.find(o => o !== r && o.fieldId === fld.id && o.year === x.year && o.crop === crop);
       if (clash) return `${fld.name} already has ${crop} in ${x.year}. Tap it in the list to change it.`;
-      if (!isNew) { fld.name = x.name; fld.hidden = x.hide; }
+      if (!isNew) fld.name = x.name;
       const t = r || { id: uid(), fieldId: fld.id };
       const n = { acres: x.acres, plantDate: x.plantDate, plantAc: x.plantAc, harvDate: x.harvDate, harvAc: x.harvAc, bu: x.yld != null ? Math.round(x.yld * (x.harvAc || x.acres)) : x.bu };
       markEdited(t, Object.keys(n).filter(k => (n[k] || null) !== (t[k] || null)));
@@ -552,7 +584,65 @@ function recForm(r, preset = {}) {
       if (isNew && location.hash === "#work") view.year = t.year;
       if (isNew && location.hash === "#history") view.crop = crop;
     },
-    onDelete: isNew ? null : () => { D.recs = D.recs.filter(o => o !== r); },
+    onDelete: isNew || (target && !twoCrops) ? null : () => { D.recs = D.recs.filter(o => o !== r); }, deleteLabel: twoCrops ? `Delete ${esc(r.crop)}` : "Delete",
+    extra: target && !twoCrops ? { label: "Delete field", run: () => deleteForm([target.id]) } : null,
+  });
+}
+function deleteForm(picked = []) {
+  const y = view.year, here = D.fields.filter(f => !f.gone && (recsFor(y).some(r => r.fieldId === f.id) || (!f.hidden && !dropped(f, y)))).sort((a, b) => a.name.localeCompare(b.name));
+  form({
+    title: picked.length === 1 ? `Delete ${byId(D.fields, picked[0]).name}?` : "Delete fields", submit: "Delete",
+    fields: [
+      { k: "list", type: "html", html: `<div class="picks"${picked.length === 1 ? " hidden" : ""}>${here.map(f => `<label><input type="checkbox" name="pick" value="${esc(f.id)}"${picked.includes(f.id) ? " checked" : ""}> ${esc(f.name)}${f.acres ? ` <span class="note">${num(f.acres, 1)} ac</span>` : ""}</label>`).join("")}</div>` },
+      { k: "how", label: "Delete from", type: "select", full: true, value: "later", options: [["later", `${y} and later, keep earlier years`], ["year", `${y} only`], ["all", "Every year, including yield history"]], hint: "This also deletes the crop, tillage and spraying entries for those years. A John Deere update won't bring them back. To get a field back, add it again under the same name." },
+    ],
+    onSave: (v, el) => {
+      const ids = [...el.querySelectorAll("[name=pick]:checked")].map(i => i.value);
+      if (!ids.length) return "Check at least one field.";
+      const hit = o => ids.includes(o.fieldId) && (v.how === "all" || (v.how === "year" ? o.year === y : o.year >= y));
+      D.recs = D.recs.filter(r => !hit(r)); D.ops = D.ops.filter(o => !hit(o));
+      for (const id of ids) {
+        const f = byId(D.fields, id);
+        if (v.how === "year") f.skip = [...new Set([...(f.skip || []), y])];
+        else if (v.how === "later") f.skipFrom = Math.min(y, f.skipFrom || y);
+        else if (f.jd) f.gone = true;
+        else D.fields = D.fields.filter(x => x !== f);
+      }
+    },
+  });
+}
+// A value from John Deere stays cleared after an undo; one entered by hand is simply taken back, so John Deere can fill it later.
+function undoForm(r, what) {
+  const keys = what === "planted" ? ["plantDate", "plantAc"] : ["harvDate", "harvAc", "bu"], byHand = r.edits?.includes(keys[0]);
+  form({
+    title: `Undo ${what} on ${fieldName(r)}?`, submit: "Undo", fields: [],
+    intro: `This clears the ${what === "planted" ? "planting" : "harvest"} date${what === "harvested" && r.bu ? ` and the ${num(r.bu)} bushels, here and in History` : ""}.`,
+    onSave: () => {
+      for (const k of keys) r[k] = k.endsWith("Date") ? "" : null;
+      if (byHand) r.edits = r.edits.filter(k => !keys.includes(k)); else markEdited(r, keys);
+    },
+  });
+}
+// Tillage tools or spray passes for one field, all on one form: check what's done, uncheck to take it back.
+function opsForm(kind, f) {
+  const y = view.year, have = opsFor(f.id, y, kind), spray = kind === "spray", whats = spray ? PASSES : TOOLS;
+  form({
+    title: `${spray ? "Spraying" : "Tillage"}, ${f.name}`, intro: `Crop year ${y}. Check ${spray ? "each pass" : "everything"} that's done. Uncheck to undo.`,
+    fields: [{ k: "ops", type: "html", html: whats.map(w => {
+      const o = have.find(o => o.what === w), name = spray ? "Pass " + w : w, note = spray || w === "Other";
+      return `<div class="oprow" data-what="${w}"><label><input type="checkbox"${o ? " checked" : ""}> ${name}</label><input type="date" value="${o?.date || ""}" aria-label="${name} date">${note ? `<input type="text" value="${esc(o?.note || "")}" placeholder="${spray ? "Product or note" : "What was it?"}" aria-label="${name} ${spray ? "product or note" : "name"}">` : ""}</div>`;
+    }).join("") }],
+    onSave: (v, el) => {
+      setOps(f.id, y, kind, [...el.querySelectorAll(".oprow")].filter(row => row.querySelector("[type=checkbox]").checked).map(row => ({
+        what: spray ? +row.dataset.what : row.dataset.what, date: row.querySelector("[type=date]").value, note: row.querySelector("[type=text]")?.value.trim() || "",
+      })));
+    },
+  });
+  // Checking a row fills in today; filling in a date or note checks the row.
+  dlg.querySelector("form").addEventListener("input", e => {
+    const row = e.target.closest(".oprow"); if (!row) return;
+    const box = row.querySelector("[type=checkbox]"), date = row.querySelector("[type=date]");
+    if (e.target === box) { if (box.checked && !date.value) date.value = today(); } else if (e.target.value) { box.checked = true; if (!date.value && e.target !== date) date.value = today(); }
   });
 }
 function waterForm(pivot, w) {
@@ -678,7 +768,7 @@ function importCsv(text) {
     const name = val(row, "field"), year = n(val(row, "year", "season", "crop year")), crop = cropLabel(val(row, "crop") === String(year) ? "" : row.crop ?? val(row, "commodity"));
     const acres = n(val(row, "acres", "area")), y = n(val(row, "yield")), bu = n(val(row, "bushels", "production", "bu")) ?? (y != null && acres ? y * acres : null);
     if (!name || !year || !crop || !(acres > 0) || !(bu > 0)) { bad++; continue; }
-    const f = fieldNamed(name, acres);
+    const f = fieldNamed(name, acres, year);
     let r = D.recs.find(r => r.fieldId === f.id && r.year === year && r.crop === crop);
     if (r) updated++; else { added++; r = { id: uid(), fieldId: f.id, year, crop, harvDate: `${year}-10-31` }; D.recs.push(r); }
     Object.assign(r, { acres, harvAc: null, bu: Math.round(bu) }); markEdited(r, ["acres", "bu"]); r.harvDate ||= `${year}-10-31`;
@@ -712,7 +802,9 @@ const actions = {
   sync: el => deereSync(!!el.dataset.all), signin: signInForm, signout: signOutForm, syncnow: () => sync.now(),
   addrec: () => recForm(null), rec: el => recForm(byId(D.recs, el.dataset.id)),
   addhist: () => recForm(null, { title: "Add a harvest", year: THIS_YEAR }),
-  setcrop: el => { const f = byId(D.fields, el.dataset.id); recForm(null, { title: `${f.name}, ${view.year}`, name: f.name, acres: f.acres }); },
+  setcrop: el => { const f = byId(D.fields, el.dataset.id); recForm(null, { title: `${f.name}, ${view.year}`, name: f.name, acres: f.acres, field: f }); },
+  delfields: () => deleteForm(), undo: el => undoForm(byId(D.recs, el.dataset.id), el.dataset.what),
+  till: el => opsForm("till", byId(D.fields, el.dataset.id)), spray: el => opsForm("spray", byId(D.fields, el.dataset.id)),
   planted: el => { const r = byId(D.recs, el.dataset.id); r.plantDate = today(); markEdited(r, ["plantDate"]); save(); render(); },
   harvested: el => recForm(byId(D.recs, el.dataset.id), { harvDate: today() }),
   water: el => waterForm(byId(D.pivots, el.dataset.id)), edwater: el => { const w = byId(D.water, el.dataset.id); waterForm(byId(D.pivots, w.pivot), w); },

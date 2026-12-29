@@ -40,6 +40,11 @@ function tidy(data) {
     if (first) moved.set(f.id, first.id); else fields.set(key, f);
   }
   if (moved.size) farm.fields = farm.fields.filter(f => !moved.has(f.id));
+  if (moved.size && farm.ops) {
+    const seen = new Set();
+    farm.ops = farm.ops.map(o => moved.has(o.fieldId) ? { ...o, fieldId: moved.get(o.fieldId) } : o)
+      .filter(o => { const k = [o.fieldId, o.year, o.kind, o.what].join("_"); if (seen.has(k)) return false; seen.add(k); o.id = k; return true; });
+  }
   const recs = new Map();
   for (const r of [...farm.recs].sort((a, b) => a.id < b.id ? -1 : 1)) {
     r.fieldId = moved.get(r.fieldId) || r.fieldId;
