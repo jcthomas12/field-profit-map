@@ -11,7 +11,20 @@ One place for the farm, opening on a Home screen that sums up every tab:
 - **History:** yields by crop, field and year from John Deere, a CSV (`field, year, crop, acres, yield`), or by hand.
 - **Field profit:** the profit map and Inputs pages described below.
 
-Dashboard entries are saved in the browser. **Home > Save backup / Restore backup** moves them, with Inputs, to another device.
+## Sync between devices
+
+Entries are saved in the browser. To keep several devices matched, set two environment variables on the server:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | A Postgres connection string, for example from a free Neon project |
+| `FARM_PASSCODE` | At least 8 characters. Anyone who has it can see and change the farm's data; changing it signs every device out. |
+
+Then sign in on Home with the passcode, starting with the device that has your numbers. Each device keeps working offline and
+merges its changes when it reconnects (`public/sync.js`). The server keeps each day's starting copy for 30 days in the
+`farm_daily` table. Loaded yield maps and the John Deere sign-in stay on each device.
+
+Without those variables, **Home > Save backup / Restore backup** moves them, with Inputs, to another device.
 Numbers entered by hand are kept when John Deere data is updated.
 
 The dashboard tabs are in `public/farm.js` and `public/farm.css`, the profit map is in `public/index.html`, and `server.js`
@@ -31,13 +44,14 @@ an acres-by-profit histogram, and CSV/GeoJSON export.
   Deere account (OAuth), lists organizations, fields and each season's harvest/seeding/application operations, and
   pulls the shapefile for an operation straight into the map.
 
-Prices and costs are saved in your browser. Yield data stays in your browser and is never stored on the server.
+Prices and costs are saved in your browser. Yield map data stays in your browser and is never stored on the server.
 
 ## Run it
 
-Requires Node.js 18 or newer. No packages to install.
+Requires Node.js 18 or newer.
 
 ```
+npm install
 node server.js            # then open http://localhost:3000
 ```
 
@@ -67,7 +81,7 @@ usually a short form).
 
 ## Host it
 
-Any Node host works. On Render: New > Web Service > point it at this folder's repo, build command none,
+Any Node host works. On Render: New > Web Service > point it at this folder's repo, build command `npm run build`,
 start command `node server.js`, add the environment variables above, and set `BASE_URL` to the Render URL.
 Sign-in sessions are kept in memory, so after a restart you just click Connect again.
 

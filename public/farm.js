@@ -1,5 +1,6 @@
 // Farm dashboard: Home, Work progress, Irrigation, Bins, Insurance, Weather and History tabs.
-// Everything entered here is kept in this browser (localStorage "farm-dash"); field, planting and harvest
+// Everything entered here is kept in this browser (localStorage "farm-dash") and, once signed in, synced
+// between devices by sync.js; field, planting and harvest
 // records can also be pulled from John Deere through server.js. The profit map lives in index.html.
 "use strict";
 (() => {
@@ -29,10 +30,14 @@ const blank = () => ({
     { id: "eoi", name: "End of coverage for grain", md: "12-10" },
   ],
 });
+// Grain movements need ids so that two devices' entries can be told apart.
+const withIds = d => { for (const b of d.bins) for (const m of b.moves) m.id ||= `m${m.at}_${m.bu}`; return d; };
 let D = blank(), saveFailed = false;
-try { D = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { /* unreadable data: start blank */ }
+function load() { try { D = withIds(Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "{}"))); } catch (e) { /* unreadable data: keep what's in memory */ } }
+load();
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(D)); saveFailed = false; } catch (e) { saveFailed = true; }
+  sync.changed();
 }
 const view = { year: THIS_YEAR, crop: "", syncing: "", syncMsg: "" };
 
@@ -127,6 +132,68 @@ function form({ title, intro, fields, submit = "Save", onSave, onDelete, deleteL
   dlg.showModal();
 }
 
+// ---------- syncing between devices (the merging itself is in sync.js) ----------
+const sync = FarmSync({
+  get: () => ({ farm: JSON.parse(JSON.stringify(D)), inputs: window.fieldProfit?.get() ?? null }),
+  set: data => {
+    D = withIds(Object.assign(blank(), data.farm));
+    try { localStorage.setItem(KEY, JSON.stringify(D)); saveFailed = false; } catch (e) { saveFailed = true; }
+    if (data.inputs && !sync.same(data.inputs, window.fieldProfit?.get())) window.fieldProfit?.set(data.inputs);
+    render();
+  },
+  // Records being edited or filled in from John Deere mustn't be swapped out underneath.
+  busy: () => dlg.open || !!view.syncing,
+  onStatus: () => { if (tab() === "home" && !dlg.open) render(); },
+});
+function syncCard() {
+  const backup = `<div class="btns"><button data-act="backup">Save backup</button><button data-act="restore">Restore backup</button></div>`, s = sync.state;
+  if (!s.ready) return `<h2>Back up or move your data</h2><p class="note" style="margin:0">What you enter is saved only in this browser. To see it on another phone or computer, save a backup file here and restore it there. Restoring replaces what's on that device.</p>${backup}`;
+  if (!s.signedIn) return `<h2>Use it on every device</h2><p class="note" style="margin:0">Sign in with your farm passcode to keep your phone and computer matched. Start with the device that has your numbers on it. Until then, what you enter stays in this browser.</p><div class="btns"><button class="pri" data-act="signin">Sign in to sync</button></div>${backup}`;
+  const when = s.at ? new Date(s.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
+  return `<h2>Synced across your devices</h2><p class="note" style="margin:0">${s.error ? `<span class="bad">${esc(s.error)}</span> Your changes are safe on this device and will sync when it can reach the server.` : when ? `Up to date as of ${when}. Changes from other devices show up within a minute.` : "Syncing…"}</p><div class="btns"><button data-act="syncnow">Sync now</button><button data-act="signout">Sign out</button></div>${backup}`;
+}
+function signInForm() {
+  form({
+    title: "Sign in to sync", fields: [{ k: "passcode", label: "Farm passcode", type: "password", required: true, full: true }], submit: "Sign in",
+    onSave: v => {
+      sync.signIn(v.passcode).then(async other => {
+        dlg.close();
+        const mine = window.fieldProfit?.get();
+        // Entries from both devices are combined, but there can be only one set of Inputs.
+        if (other?.inputs && mine && !sync.same(other.inputs, mine)) return inputsChoice();
+        sync.start(); render();
+      }, e => { const box = dlg.querySelector(".err"); if (box) box.textContent = e.message; });
+      return "Checking…";
+    },
+  });
+}
+function inputsChoice() {
+  let chosen = false;
+  form({
+    title: "Which Inputs do you want to keep?", intro: "The prices and costs on this device are different from the ones already synced. Everything else is combined.", submit: "Continue",
+    fields: [{ k: "keep", label: "Inputs page numbers", type: "select", full: true, options: [["synced", "Use the synced ones"], ["mine", "Use this device's for every device"]], value: "synced" }],
+    onSave: v => { chosen = true; setTimeout(() => sync.start(v.keep === "mine")); },
+  });
+  // Backing out of the choice means not joining. The sign-in form's own close event can still be on its way, so skip it.
+  dlg.addEventListener("close", function closed() {
+    if (dlg.open) return;
+    dlg.removeEventListener("close", closed);
+    if (!chosen) sync.signOut().catch(() => {});
+  });
+}
+function signOutForm() {
+  form({
+    title: "Sign out of syncing?", intro: "Your farm's data stays on the server and on your other devices.", submit: "Sign out",
+    fields: [{ k: "erase", label: "Also erase the farm's data from this device", type: "check" }],
+    onSave: v => {
+      sync.signOut().then(() => {
+        if (v.erase) { for (const k of [KEY, "fpm-settings"]) localStorage.removeItem(k); location.reload(); } else { dlg.close(); render(); }
+      }, e => { const box = dlg.querySelector(".err"); if (box) box.textContent = "Couldn't sign out: " + e.message; });
+      return "Signing out…";
+    },
+  });
+}
+
 // ---------- John Deere ----------
 let deere = null; // { configured, connected, orgs }
 const getJSON = async url => {
@@ -154,7 +221,7 @@ function deereBox(all) {
        ${deere.orgs?.length ? (all ? `<button class="pri" data-act="sync" data-all="1">Get all past seasons from John Deere</button>` : `<button class="pri" data-act="sync">Update ${view.year} from John Deere</button>`) : ""}</span>`;
   return `<div class="card phead">${body}</div>${view.syncMsg ? `<div class="msg" style="margin:0 0 14px">${esc(view.syncMsg)}</div>` : ""}`;
 }
-async function sync(all) {
+async function deereSync(all) {
   if (view.syncing) return;
   const season = all ? "" : view.year;
   let done = 0, failed = 0, kept = 0, firstError = "";
@@ -356,8 +423,7 @@ const pages = {
       ${card("history", "Production history", hist, "Open history")}
       ${card("map", "Field profit", profit, "Open profit map")}
       </div>
-      <div class="card foot"><h2>Back up or move your data</h2><p class="note" style="margin:0">What you enter is saved only in this browser. To see it on another phone or computer, save a backup file here and restore it there. Restoring replaces what's on that device.</p>
-      <div class="btns"><button data-act="backup">Save backup</button><button data-act="restore">Restore backup</button></div></div>`;
+      <div class="card foot">${syncCard()}</div>`;
   },
 
   work() {
@@ -540,7 +606,7 @@ function binForm(b) {
   });
 }
 function moveForm(b, kind) {
-  const have = inBin(b), log = (bu, v, note) => b.moves.push({ date: v.date || today(), at: Date.now(), bu: Math.round(bu), note: v.note || note });
+  const have = inBin(b), log = (bu, v, note) => b.moves.push({ id: uid(), date: v.date || today(), at: Date.now(), bu: Math.round(bu), note: v.note || note });
   const base = [{ k: "date", label: "Date", type: "date", value: today() }, { k: "note", label: "Note", value: "", full: true }];
   if (kind === "fill") form({
     title: `Add grain to ${b.name}`, intro: `${num(have)} bu in it now, room for ${num(Math.max(0, b.cap - have))} more.`, submit: "Add grain",
@@ -628,7 +694,7 @@ function restore(text) {
   let b; try { b = JSON.parse(text); } catch (e) { /* handled below */ }
   if (b?.app !== "farm-dashboard" || !b.farm || !["fields", "recs", "bins", "pols", "dates"].every(k => Array.isArray(b.farm[k]))) return form({ title: "That isn't a dashboard backup", intro: "Choose a file made with Save backup.", fields: [], submit: "OK", onSave: () => {} });
   form({
-    title: "Restore this backup?", intro: `Saved ${esc(new Date(b.saved).toLocaleString())}, with ${b.farm.fields.length} fields, ${b.farm.recs.length} crop records, ${b.farm.water?.length || 0} irrigation entries, ${b.farm.bins.length} bins and ${b.farm.pols.length} insurance entries. It replaces everything on this device, including Inputs.`, fields: [], submit: "Replace and restore",
+    title: "Restore this backup?", intro: `Saved ${esc(new Date(b.saved).toLocaleString())}, with ${b.farm.fields.length} fields, ${b.farm.recs.length} crop records, ${b.farm.water?.length || 0} irrigation entries, ${b.farm.bins.length} bins and ${b.farm.pols.length} insurance entries. It replaces everything on ${sync.state.signedIn ? "all your synced devices" : "this device"}, including Inputs.`, fields: [], submit: "Replace and restore",
     onSave: () => {
       D = Object.assign(blank(), b.farm); save();
       if (saveFailed) return "This browser wouldn't save the data. It may be in private mode or out of space.";
@@ -643,7 +709,7 @@ const byId = (list, id) => list.find(x => x.id === id);
 const actions = {
   loc: locationForm,
   here: el => { el.disabled = true; el.textContent = "Finding you…"; navigator.geolocation.getCurrentPosition(p => { setLoc({ lat: +p.coords.latitude.toFixed(4), lon: +p.coords.longitude.toFixed(4), name: "Your location" }); save(); render(); }, () => { render(); locationForm(); }); },
-  sync: el => sync(!!el.dataset.all),
+  sync: el => deereSync(!!el.dataset.all), signin: signInForm, signout: signOutForm, syncnow: () => sync.now(),
   addrec: () => recForm(null), rec: el => recForm(byId(D.recs, el.dataset.id)),
   addhist: () => recForm(null, { title: "Add a harvest", year: THIS_YEAR }),
   setcrop: el => { const f = byId(D.fields, el.dataset.id); recForm(null, { title: `${f.name}, ${view.year}`, name: f.name, acres: f.acres }); },
@@ -687,5 +753,7 @@ function go() {
 }
 addEventListener("hashchange", go);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && ["home", "weather", "irrigation"].includes(tab())) loadWeather(); });
-go(); deereInit();
+// Another tab of this browser saved something: pick it up so this tab doesn't write over it.
+addEventListener("storage", e => { if (e.key === KEY && e.newValue && !dlg.open) { load(); render(); } if (e.key === "fpm-settings" && e.newValue) window.fieldProfit?.set(JSON.parse(e.newValue)); });
+go(); deereInit(); sync.init();
 })();

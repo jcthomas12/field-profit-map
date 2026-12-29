@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Farm Dashboard</title>
+<title>Thomas Grain Farms</title>
+<link rel="icon" href="icon-64.png"><link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="app.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Thomas Grain">
 <meta name="claude:search" content="A farm dashboard with planting and harvest progress, bin storage, crop insurance, weather, production history and field profit maps. Load yield files exported from John Deere Operations Center (shapefile zip, GeoJSON or CSV), enter crop price and input costs, and see a grid map of each field colored from money-losing to most profitable spots, with zone tables and a profit histogram. Works like a precision-ag profit or ROI map.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;800&display=swap" rel="stylesheet">
@@ -74,7 +76,7 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
 <link rel="stylesheet" href="farm.css">
 </head>
 <body>
-<div class="top"><a class="brand" href="#home">Farm dashboard</a>
+<div class="top"><a class="brand" href="#home"><img src="logo.png" width="151" height="76" alt="Thomas Grain Farms, Velva, ND: farm dashboard home"></a>
 <nav class="tabbar" id="tabbar" aria-label="Dashboard"><a href="#home">Home</a><a href="#work">Work progress</a><a href="#irrigation">Irrigation</a><a href="#bins">Bins</a><a href="#insurance">Insurance</a><a href="#weather">Weather</a><a href="#history">History</a><a href="#map" data-also="inputs">Field profit</a></nav></div>
 <main class="page" id="farmPage"></main>
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
@@ -166,7 +168,7 @@ S.bids=S.bids||[];for(const B of BIDS)if(!S.bids.includes(B.id)){for(const it of
 try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
 const P=()=>S.crops[S.tab]||S.crops.corn;
 const cropOf=name=>/corn|maize/i.test(name)?"corn":/soy|bean/i.test(name)?"soy":"other";
-const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}};
+const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}window.dispatchEvent(new Event("inputs-saved"))};
 let layers=[];   // {id,name,pts:[{lon,lat,p}],cols,role,col,cat,price,per,demo}
 let view="profit",result=null,lid=0;
 
@@ -582,9 +584,15 @@ renderCosts();renderLayers();fillFieldSel();route();
 jdInit();
 if(!layers.length)demo();
 // What the dashboard tabs read from the Inputs page.
-window.fieldProfit={crops:()=>Object.entries(S.crops).map(([key,c])=>({key,label:CROPS[key],price:c.price,cost:totOf(c)})),cropKey:cropOf};
+window.fieldProfit={crops:()=>Object.entries(S.crops).map(([key,c])=>({key,label:CROPS[key],price:c.price,cost:totOf(c)})),cropKey:cropOf,
+  // For syncing: a copy of the Inputs, and a way to swap in newer ones from another device.
+  get:()=>{const c=structuredClone(S);delete c.tab;return c},
+  set:v=>{Object.assign(S,structuredClone(v));try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
+    if($("inputsPage").contains(document.activeElement))document.activeElement.blur();
+    for(const k of["cell","minpts"])$(k).value=S[k];$("clean").checked=S.clean;renderCosts();renderProds();applyProds();renderLayers();compute()}};
 }
 </script>
+<script src="sync.js"></script>
 <script src="farm.js"></script>
 </body>
 </html>
