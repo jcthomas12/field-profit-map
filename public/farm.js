@@ -39,7 +39,7 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(D)); saveFailed = false; } catch (e) { saveFailed = true; }
   sync.changed();
 }
-const view = { year: THIS_YEAR, crop: "", syncing: "", syncMsg: "" };
+const view = { year: THIS_YEAR, crop: "", syncing: "", syncMsg: "", yard: "home", bin: "" };
 
 // ---------- records: one per field, crop and year ----------
 const cropLabel = c => {
@@ -401,8 +401,21 @@ const cylinder = (dia, h) => Math.PI / 4 * dia * dia * h * BU_PER_FT3;
 function binTotals() {
   const by = {};
   for (const b of D.bins) { const n = inBin(b); if (n && b.crop) by[b.crop] = (by[b.crop] || 0) + n; }
-  return { by, stored: sum(D.bins, inBin), cap: sum(D.bins, b => b.cap) };
+  // Bins without a capacity yet count toward what's stored, but not toward room or percent full.
+  const sized = D.bins.filter(b => b.cap), cap = sum(sized, b => b.cap);
+  return { by, stored: sum(D.bins, inBin), cap, room: sum(sized, b => Math.max(0, b.cap - inBin(b))), pct: cap ? Math.round(sum(sized, inBin) / cap * 100) : 0 };
 }
+// Every bin drawn on a yard map can be used right away. Until something is saved for it, it's a blank stand-in whose id
+// comes from its place on the map, so two devices that start the same bin end up with one.
+const binAt = spot => D.bins.find(b => b.spot === spot.id) || { id: byId(D.bins, spot.id) ? spot.id + "_" + D.bins.length : spot.id, spot: spot.id, name: spot.name, crop: "", cap: null, moves: [] };
+// Storage that isn't drawn on a yard map.
+const STORAGE = ["Bin", "Grain bag", "Pile", "Shed", "Elevator", "Other"];
+const looseBins = () => D.bins.filter(b => !Yards.spots.some(s => binAt(s) === b));
+const findBin = id => byId(D.bins, id) || Yards.spots.map(binAt).find(b => b.id === id);
+const keepBin = b => { if (!byId(D.bins, b.id)) D.bins.push(b); };
+const fullPct = b => b.cap ? Math.min(100, inBin(b) / b.cap * 100) : 0;
+const drawPct = b => b.cap ? fullPct(b) : inBin(b) ? 50 : 0;   // half full when the size isn't known
+const grainColor = c => /corn/i.test(c) ? "#f0b429" : /soy|bean/i.test(c) ? "#7fae45" : "#c9813f";
 
 // ---------- pages ----------
 const pages = {
@@ -422,8 +435,8 @@ const pages = {
     const irr = D.pivots.map(p => { const S = pivotSeason(p, THIS_YEAR); return `<p><b>${esc(p.name)}</b> ${S.log.length ? `${num(S.inches, 2)} in${S.n ? `, ${num(S.n)} lb N/ac` : ""}<br><span class="note">Last entry ${shortDate(S.log[0].date)}</span>` : `<br><span class="note">Nothing logged in ${THIS_YEAR}</span>`}</p>`; }).join("");
     // Bins
     const T = binTotals();
-    const bins = D.bins.length ? `<p><span class="big">${num(T.stored)} bu</span><span class="sub">in storage, ${T.cap ? Math.round(T.stored / T.cap * 100) : 0}% of ${num(T.cap)} bu capacity</span></p><p class="note">${Object.entries(T.by).map(([c, n]) => `${esc(c)} ${num(n)} bu`).join(" · ")}</p>`
-      : `<p class="sub">Add your bins to track what's in storage and how much room is left.</p>`;
+    const bins = D.bins.length ? `<p><span class="big">${num(T.stored)} bu</span><span class="sub">in storage, ${T.cap ? `${T.pct}% of ${num(T.cap)} bu capacity` : "no capacities entered yet"}</span></p><p class="note">${Object.entries(T.by).map(([c, n]) => `${esc(c)} ${num(n)} bu`).join(" · ")}</p>`
+      : `<p class="sub">Tap a bin on a yard map to start tracking what's in it.</p>`;
     // Insurance
     const py = Math.max(...D.pols.map(p => p.year), 0), pols = D.pols.filter(p => p.year === py), next = upcoming()[0];
     const ins = (pols.length ? `<p><span class="big">${usd(sum(pols, p => coverage(p).total))}</span><span class="sub">${py} guarantee on ${num(sum(pols, p => p.acres))} acres</span></p>` : `<p class="sub">Add your coverage to see guarantees and what yield would trigger a payment.</p>`)
@@ -442,7 +455,7 @@ const pages = {
       ${card("weather", D.loc ? `Weather, ${esc(D.loc.name)}` : "Weather", weather, "Open weather", "wide")}
       ${card("work", `${THIS_YEAR} work progress`, work, "Open work progress")}
       ${card("irrigation", "Irrigation", irr, wet.length ? "Open irrigation" : "Log water")}
-      ${card("bins", "Bin storage", bins, D.bins.length ? "Open bins" : "Add bins")}
+      ${card("bins", "Bin storage", bins, "Open bins")}
       ${card("insurance", "Crop insurance", ins, pols.length ? "Open insurance" : "Add coverage")}
       ${card("history", "Production history", hist, "Open history")}
       ${card("map", "Field profit", profit, "Open profit map")}
@@ -492,17 +505,27 @@ const pages = {
 
   bins() {
     const T = binTotals(), value = Object.entries(T.by).map(([c, n]) => [n, priceFor(c)]), priced = value.filter(([, p]) => p);
-    return `<div class="phead"><h1>Bin storage</h1><div class="btns">${D.bins.length ? `<button class="pri" data-act="addbin">Add bin</button>` : ""}</div></div>
-      ${D.bins.length ? `<div class="kpis">${kpi("In storage", num(T.stored) + " bu")}${kpi("Room left", num(Math.max(0, T.cap - T.stored)) + " bu")}${Object.entries(T.by).map(([c, n]) => kpi(esc(c), num(n) + " bu")).join("")}${priced.length ? kpi("Value at Inputs price", usd(sum(priced, ([n, p]) => n * p))) : ""}</div>
-      ${priced.length && priced.length < value.length ? `<p class="note">The value covers corn and soybeans only, the crops with a price on the Inputs page.</p>` : ""}
-      <div class="bingrid">${D.bins.map(b => {
-        const n = inBin(b), p = b.cap ? Math.min(100, n / b.cap * 100) : 0, last = b.moves.at(-1);
-        return `<div class="card bin"><div class="silo" role="img" aria-label="${Math.round(p)}% full"><i style="height:${p}%"></i></div>
-          <div><button class="link" data-act="bin" data-id="${b.id}">${esc(b.name)}</button><div><b style="font-size:20px">${num(n)} bu</b></div><div class="sub">${n ? esc(b.crop) : "Empty"} · ${Math.round(p)}% of ${num(b.cap)}</div>${b.moist && n ? `<div class="note">${num(b.moist, 1)}% moisture</div>` : ""}${last ? `<div class="note">${last.bu >= 0 ? "+" : "−"}${num(Math.abs(last.bu))} bu on ${shortDate(last.date)}</div>` : ""}${b.cap && n > b.cap ? `<div class="bad">Over capacity</div>` : ""}</div>
-          <div class="btns"><button data-act="fill" data-id="${b.id}">Add grain</button><button data-act="haul" data-id="${b.id}"${n ? "" : " disabled"}>Haul out</button><button data-act="measure" data-id="${b.id}">Measure</button></div></div>`;
-      }).join("")}</div>
-      ${D.bins.some(b => b.moves.length) ? `<div class="card" style="margin-top:14px"><h2>Recent activity</h2><div class="tbl"><table><thead><tr><th>Date</th><th class="l">Bin</th><th class="l">Note</th><th>Bushels</th></tr></thead><tbody>${D.bins.flatMap(b => b.moves.map(m => ({ b, m }))).sort((x, z) => z.m.date.localeCompare(x.m.date) || z.m.at - x.m.at).slice(0, 25).map(({ b, m }) => `<tr><td>${shortDate(m.date)}</td><td class="l">${esc(b.name)}</td><td class="l">${esc(m.note)}</td><td>${m.bu >= 0 ? "+" : "−"}${num(Math.abs(m.bu))}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`
-      : `<div class="card">${empty("No bins yet", "Add each bin with its capacity, or its diameter and height. Then log grain going in and out.", `<button class="pri" data-act="addbin">Add your first bin</button>`)}</div>`}`;
+    const loose = looseBins(), yard = Yards.list.find(y => y.id === view.yard) || (view.yard === "other" ? null : Yards.list[0]);
+    const list = yard ? yard.spots.map(s => ({ b: binAt(s), n: s.n })) : loose.map((b, i) => ({ b, n: i + 1 })), picked = list.find(x => x.b.id === view.bin);
+    const amount = b => { const n = inBin(b); return `${n ? `${num(n)} bu${b.crop ? " " + esc(b.crop) : ""}` : "Empty"}${b.cap ? `, ${Math.round(fullPct(b))}% full` : ""}`; };
+    const tab = (id, name, bins) => `<button data-act="yard" data-id="${id}" aria-pressed="${id === (yard?.id || "other")}"><b>${name}</b><span>${id === "other" ? (bins.length ? `${bins.length} place${bins.length === 1 ? "" : "s"}` : "None yet") : `${bins.length} bins`}${id === "other" && !bins.length ? "" : `, ${num(sum(bins, inBin))} bu`}</span></button>`;
+    const panel = !picked ? `<p class="sub binhint">${yard ? "Tap a bin on the map, or pick one from the list." : loose.length ? "Pick one from the list." : "Nothing here yet. Add grain bags, piles, sheds, rented bins or grain stored at an elevator."}</p>${yard || loose.length ? "" : `<div class="btns"><button class="pri" data-act="addbin">Add other storage</button></div>`}` : (({ b }) => {
+      const n = inBin(b), last = b.moves.at(-1);
+      return `<div class="bin"><div class="silo" role="img" aria-label="${b.cap ? `${Math.round(fullPct(b))}% full` : "Capacity not entered"}"><i style="height:${drawPct(b)}%;background:${grainColor(b.crop)}"></i></div>
+        <div><h2>${esc(b.name)}</h2>${b.type && !yard ? `<div class="note">${esc(b.type)}</div>` : ""}<div><b style="font-size:20px">${num(n)} bu</b></div><div class="sub">${n ? esc(b.crop) : "Empty"}${b.cap ? ` · ${Math.round(fullPct(b))}% of ${num(b.cap)}` : ""}</div>${b.cap ? "" : `<div class="note">No capacity entered. Use Edit to add it.</div>`}${b.moist && n ? `<div class="note">${num(b.moist, 1)}% moisture</div>` : ""}${last ? `<div class="note">${last.bu >= 0 ? "+" : "−"}${num(Math.abs(last.bu))} bu on ${shortDate(last.date)}</div>` : ""}${b.cap && n > b.cap ? `<div class="bad">Over capacity</div>` : ""}</div>
+        <div class="btns"><button class="pri" data-act="fill" data-id="${b.id}">Add grain</button><button data-act="haul" data-id="${b.id}"${n ? "" : " disabled"}>Haul out</button><button data-act="measure" data-id="${b.id}">Measure</button><button data-act="bin" data-id="${b.id}">Edit</button></div></div>`;
+    })(picked);
+    return `<div class="phead"><h1>Bin storage</h1><div class="btns"><button data-act="addbin">Add other storage</button></div></div>
+      ${D.bins.length ? `<div class="kpis">${kpi("In storage", num(T.stored) + " bu")}${T.cap ? kpi("Room left", num(T.room) + " bu") : ""}${Object.entries(T.by).map(([c, n]) => kpi(esc(c), num(n) + " bu")).join("")}${priced.length ? kpi("Value at Inputs price", usd(sum(priced, ([n, p]) => n * p))) : ""}</div>
+      ${priced.length && priced.length < value.length ? `<p class="note">The value covers corn and soybeans only, the crops with a price on the Inputs page.</p>` : ""}` : ""}
+      <div class="yards" role="group" aria-label="Bin yard">${Yards.list.map(y => tab(y.id, y.name, y.spots.map(binAt))).join("")}${tab("other", "Other storage", loose)}</div>
+      <div class="yardpage${yard ? "" : " nomap"}">
+        ${yard ? `<div class="card yardmap">${Yards.draw(yard, s => { const b = binAt(s); return { act: "pick", id: b.id, on: b === picked?.b || b.id === picked?.b.id, pct: drawPct(b), color: grainColor(b.crop), label: `${s.n}, ${esc(b.name)}: ${amount(b)}` }; })}</div>` : ""}
+        <div class="yardside"><div class="card" id="binPanel">${panel}</div>
+        ${list.length ? `<div class="card"><h2>${yard ? `${yard.name} bins` : "Other storage"}</h2><div class="binlist">${list.map(({ b, n }) => `<button data-act="picklist" data-id="${b.id}" aria-pressed="${b.id === picked?.b.id}"><i>${n}</i><span><b>${esc(b.name)}</b><small>${b.type && !yard ? esc(b.type) + ", " : ""}${amount(b)}</small></span></button>`).join("")}</div></div>` : ""}</div>
+      </div>
+      ${yard ? `<p class="note">Drawn from your aerial photo, not to scale. Bins fill gold for corn, green for soybeans and brown for anything else. A bin with grain but no capacity entered shows half full.</p>` : ""}
+      ${D.bins.some(b => b.moves.length) ? `<div class="card" style="margin-top:14px"><h2>Recent activity</h2><div class="tbl"><table><thead><tr><th>Date</th><th class="l">Bin</th><th class="l">Note</th><th>Bushels</th></tr></thead><tbody>${D.bins.flatMap(b => b.moves.map(m => ({ b, m }))).sort((x, z) => z.m.date.localeCompare(x.m.date) || z.m.at - x.m.at).slice(0, 25).map(({ b, m }) => `<tr><td>${shortDate(m.date)}</td><td class="l">${esc(b.name)}</td><td class="l">${esc(m.note)}</td><td>${m.bu >= 0 ? "+" : "−"}${num(Math.abs(m.bu))}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
   },
 
   insurance() {
@@ -680,30 +703,32 @@ function pivotForm(p) {
   });
 }
 function binForm(b) {
+  const free = Yards.spots.filter(s => s.id === b?.spot || !D.bins.some(o => o.spot === s.id));
   form({
-    title: b ? "Edit bin" : "Add bin", intro: "Enter the capacity, or leave it blank and give the diameter and eave height to have it worked out (level full, no peak).",
+    title: b ? `Edit ${b.name}` : "Add other storage", intro: "Capacity is optional. For a bin, you can give the diameter and eave height instead to have it worked out (level full, no peak).",
     fields: [
-      { k: "name", label: "Bin name", value: b?.name, required: true, full: true }, { k: "crop", label: "Crop", value: b?.crop, list: allCrops() }, { k: "moist", label: "Moisture %", type: "number", value: b?.moist, max: 60 },
+      { k: "name", label: "Name", value: b?.name, required: true, full: true }, ...(b?.spot ? [] : [{ k: "type", label: "Kind of storage", type: "select", full: true, value: b ? b.type || "Bin" : "Grain bag", options: STORAGE }]), { k: "crop", label: "Crop", value: b?.crop, list: allCrops() }, { k: "moist", label: "Moisture %", type: "number", value: b?.moist, max: 60 },
       { k: "dia", label: "Diameter (ft)", type: "number", value: b?.dia }, { k: "eave", label: "Eave height (ft)", type: "number", value: b?.eave }, { k: "cap", label: "Capacity (bu)", type: "number", value: b?.cap, full: true },
+      { k: "spot", label: "Where it is on the yard maps", type: "select", full: true, value: b?.spot || "", options: [["", "Not on a map"], ...free.map(s => [s.id, `${s.yard.name}, bin ${s.n}`])] },
     ],
     onSave: v => {
       const cap = v.cap || (v.dia && v.eave ? Math.round(cylinder(v.dia, v.eave)) : 0);
-      if (!cap) return "Enter a capacity, or both diameter and eave height.";
-      const n = { name: v.name, crop: cropLabel(v.crop), moist: v.moist, dia: v.dia, eave: v.eave, cap };
-      if (b) Object.assign(b, n); else D.bins.push({ id: uid(), moves: [], ...n });
+      const n = { name: v.name, crop: cropLabel(v.crop), moist: v.moist, dia: v.dia, eave: v.eave, cap: cap || null, spot: v.spot, type: v.spot ? "Bin" : v.type || "Bin" };
+      b = b ? Object.assign(b, n) : { id: uid(), moves: [], ...n };
+      keepBin(b); view.bin = b.id; view.yard = Yards.spots.find(s => s.id === b.spot)?.yard.id || "other";
     },
-    onDelete: b && (() => { D.bins = D.bins.filter(x => x !== b); }), deleteLabel: "Delete bin",
+    onDelete: b && byId(D.bins, b.id) ? () => { D.bins = D.bins.filter(x => x !== b); } : null, deleteLabel: b?.spot ? "Clear bin and its log" : "Delete",
   });
 }
 function moveForm(b, kind) {
-  const have = inBin(b), log = (bu, v, note) => b.moves.push({ id: uid(), date: v.date || today(), at: Date.now(), bu: Math.round(bu), note: v.note || note });
+  const have = inBin(b), log = (bu, v, note) => { b.moves.push({ id: uid(), date: v.date || today(), at: Date.now(), bu: Math.round(bu), note: v.note || note }); keepBin(b); };
   const base = [{ k: "date", label: "Date", type: "date", value: today() }, { k: "note", label: "Note", value: "", full: true }];
   if (kind === "fill") form({
-    title: `Add grain to ${b.name}`, intro: `${num(have)} bu in it now, room for ${num(Math.max(0, b.cap - have))} more.`, submit: "Add grain",
+    title: `Add grain to ${b.name}`, intro: `${num(have)} bu in it now${b.cap ? `, room for ${num(Math.max(0, b.cap - have))} more` : ""}.`, submit: "Add grain",
     fields: [{ k: "bu", label: "Bushels", type: "number", required: true }, base[0], { k: "crop", label: "Crop", value: b.crop, required: true, list: allCrops() }, { k: "moist", label: "Moisture %", type: "number", value: b.moist, max: 60 }, base[1]],
     onSave: v => {
       if (!(v.bu > 0)) return "Enter how many bushels went in.";
-      const crop = cropLabel(v.crop); if (have && b.crop && crop !== b.crop) return `This bin still holds ${b.crop}. Haul it out first, or correct the crop by tapping the bin's name.`;
+      const crop = cropLabel(v.crop); if (have && b.crop && crop !== b.crop) return `This bin still holds ${b.crop}. Haul it out first, or correct the crop with Edit.`;
       b.crop = crop; b.moist = v.moist; log(v.bu, v, "Added");
     },
   });
@@ -809,15 +834,25 @@ const actions = {
   harvested: el => recForm(byId(D.recs, el.dataset.id), { harvDate: today() }),
   water: el => waterForm(byId(D.pivots, el.dataset.id)), edwater: el => { const w = byId(D.water, el.dataset.id); waterForm(byId(D.pivots, w.pivot), w); },
   addpivot: () => pivotForm(null), pivot: el => pivotForm(byId(D.pivots, el.dataset.id)),
-  addbin: () => binForm(null), bin: el => binForm(byId(D.bins, el.dataset.id)),
-  fill: el => moveForm(byId(D.bins, el.dataset.id), "fill"), haul: el => moveForm(byId(D.bins, el.dataset.id), "haul"), measure: el => moveForm(byId(D.bins, el.dataset.id), "measure"),
+  yard: el => { view.yard = el.dataset.id; view.bin = ""; render(); },
+  pick: el => pickBin(el), picklist: el => pickBin(el, true),
+  addbin: () => binForm(null), bin: el => binForm(findBin(el.dataset.id)),
+  fill: el => moveForm(findBin(el.dataset.id), "fill"), haul: el => moveForm(findBin(el.dataset.id), "haul"), measure: el => moveForm(findBin(el.dataset.id), "measure"),
   addpol: () => polForm(null), pol: el => polForm(byId(D.pols, el.dataset.id)),
   adddate: () => dateForm(null), date: el => dateForm(byId(D.dates, el.dataset.id)),
   import: () => pick(".csv,text/csv", importCsv), export: exportCsv,
   backup: () => download(JSON.stringify({ app: "farm-dashboard", saved: new Date().toISOString(), farm: D, inputs: JSON.parse(localStorage.getItem("fpm-settings") || "null") }), `farm-backup-${today()}.json`, "application/json"),
   restore: () => pick(".json,application/json", restore),
 };
-page.addEventListener("click", e => { const el = e.target.closest("button[data-act]"); if (el) actions[el.dataset.act]?.(el); });
+// Shows a bin's details, keeping keyboard focus on what was used and bringing the details into view.
+function pickBin(el, fromList) {
+  const { act, id } = el.dataset;
+  view.bin = id; render();
+  page.querySelector(`[data-act="${act}"][data-id="${id}"]`)?.focus({ preventScroll: true });
+  $("binPanel").scrollIntoView({ block: fromList ? "center" : "nearest", behavior: "smooth" });
+}
+page.addEventListener("click", e => { const el = e.target.closest("button[data-act], g[data-act]"); if (el) actions[el.dataset.act]?.(el); });
+page.addEventListener("keydown", e => { const el = e.target.closest("g[data-act]"); if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); actions[el.dataset.act]?.(el); } });
 page.addEventListener("change", e => {
   const el = e.target;
   if (el.dataset.act === "year") view.year = +el.value; else if (el.dataset.act === "crop") view.crop = el.value; else if (el.dataset.act === "org") { D.org = el.value; save(); } else return;

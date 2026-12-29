@@ -77,3 +77,17 @@ body{background:var(--navy)}
 .tbl .work td{border:0;padding:3px 0;text-align:left;white-space:normal}.work .link:not(.undo){font-size:17px}
 .tbl .work td[data-l]{position:relative;padding-left:92px;min-height:38px;line-height:32px}.work td[data-l]::before{content:attr(data-l);position:absolute;left:0;color:var(--mute);font-size:14px}
 .work td .ops{line-height:1.35}}
+/* Bin yards: pick a yard, then a bin on the drawn map or in the list. */
+.yards{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.yards button{flex:1 1 150px;max-width:320px;padding:10px 14px;text-align:left}
+.yards b,.yards span{display:block}.yards b{font-size:17px}.yards span{font-size:13px;font-weight:400;margin-top:2px}
+.yards button[aria-pressed=true]{background:var(--gold);color:#1d1c17;border-color:var(--gold)}
+.yardpage{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);gap:14px;align-items:start}.yardpage.nomap{grid-template-columns:minmax(0,1fr)}
+.page .yardmap{padding:0;overflow:hidden;margin:0}.yard{display:block;width:100%}
+.yardside .card{margin:0 0 14px}.bin h2{margin:0 0 2px}.binhint{margin:0}
+.ybin{cursor:pointer;outline:none}.ybin .ring{fill:none}.ybin:hover .ring,.ybin:focus-visible .ring{fill:#ffffff99}.ybin.on .ring{fill:#ffd23f;stroke:#20208a;stroke-width:4}
+#binPanel{scroll-margin:100px 0 14px}
+.binlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:6px}
+.binlist button{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;min-height:48px}.binlist button[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.binlist i{flex:none;width:28px;height:28px;border-radius:50%;background:#20208a;color:#fff;font:700 14px/28px system-ui,sans-serif;text-align:center}
+.binlist b,.binlist small{display:block}.binlist small{font-weight:400;font-size:13px;color:var(--mute)}
+@media(max-width:860px){.yardpage{grid-template-columns:minmax(0,1fr)}}
