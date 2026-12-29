@@ -55,3 +55,11 @@ dialog .err{color:var(--bad);font-size:14px;margin:6px 0 0}dialog .btns{justify-
 .brand img{display:block;width:auto;height:72px}
 @media(prefers-color-scheme:dark){.brand{padding:5px 9px}}
 @media(max-width:860px){.top{top:-86px}.brand{align-self:center}}
+/* Page background: the navy of the logo's lettering. Headings and notes that sit straight on it turn light. */
+:root{--navy:#20208a}
+body{background:var(--navy)}
+.phead>h1,.phead>div>h1,#profitHead h1{color:#fff}
+.phead>div>h1+.sub,#profitHead .sub,.ipage>.sub,.page>.note{color:#d5d7f5}
+.page>.phead a:focus-visible,.page>.phead button:focus-visible,#profitHead a:focus-visible{outline-color:#ffd070}
+#profitHead .nav a{background:var(--card)}#profitHead .nav a[aria-current=page]{background:var(--gold);color:#22201b;border-color:transparent}
+.page>.phead:not(.card) button.pri{background:#dc962a;color:#22201b}
