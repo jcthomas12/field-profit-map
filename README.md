@@ -3,7 +3,7 @@
 One place for the farm, opening on a Home screen that sums up every tab:
 
 - **Work progress:** planting and harvest by crop and field, from John Deere Operations Center or entered by hand,
-  plus tillage and up to four spray passes per field.
+  plus tillage and up to four spray passes per field. Sorts by farmer, who comes from the John Deere client or is set by hand.
 - **Irrigation:** water applied, dates and fertigation for each pivot, with inches and N totals for the season.
 - **Bins:** drawn maps of the home yard and Bergen Binsite; tap a bin or pick it from the list. Other storage covers bags, piles, sheds and elevators. What's in each bin, room left, and a log of grain in and out. Measure by bushels or grain depth.
 - **Insurance:** guarantee, the yield that triggers a payment, an estimated payment, and due dates.

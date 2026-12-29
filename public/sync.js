@@ -37,7 +37,9 @@ function tidy(data) {
   const farm = data.farm, moved = new Map(), fields = new Map();
   for (const f of [...farm.fields].sort((a, b) => a.id < b.id ? -1 : 1)) {
     const key = f.jd ? "jd:" + f.jd : "name:" + f.name.trim().toLowerCase(), first = fields.get(key);
-    if (first) moved.set(f.id, first.id); else fields.set(key, f);
+    if (!first) { fields.set(key, f); continue; }
+    moved.set(f.id, first.id);
+    if (f.farmer && (!first.farmer || (f.farmerSet && !first.farmerSet))) { first.farmer = f.farmer; first.farmerSet = f.farmerSet; }
   }
   if (moved.size) farm.fields = farm.fields.filter(f => !moved.has(f.id));
   if (moved.size && farm.ops) {

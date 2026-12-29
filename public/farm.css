@@ -91,3 +91,5 @@ body{background:var(--navy)}
 .binlist i{flex:none;width:28px;height:28px;border-radius:50%;background:#20208a;color:#fff;font:700 14px/28px system-ui,sans-serif;text-align:center}
 .binlist b,.binlist small{display:block}.binlist small{font-weight:400;font-size:13px;color:var(--mute)}
 @media(max-width:860px){.yardpage{grid-template-columns:minmax(0,1fr)}}
+.work .grp td{background:var(--track);padding:9px 10px;border-radius:5px;white-space:normal}.work .grp b{font-size:16px}
+@media(max-width:700px){.tbl .work .grp{padding:10px 0 0;border:0}.tbl .work .grp td{padding:9px 10px}}
