@@ -39,7 +39,8 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(D)); saveFailed = false; } catch (e) { saveFailed = true; }
   sync.changed();
 }
-const view = { year: THIS_YEAR, crop: "", syncing: "", syncMsg: "", yard: "home", bin: "" };
+const view = { year: THIS_YEAR, crop: "", syncing: "", syncMsg: "", yard: "home", bin: "", sort: "status" };
+try { view.sort = localStorage.getItem("farm-sort") || "status"; } catch (e) { /* starts on the usual order */ }
 
 // ---------- records: one per field, crop and year ----------
 const cropLabel = c => {
@@ -95,6 +96,14 @@ function setOps(fieldId, year, kind, list) {
   for (const o of list) D.ops.push({ id: [fieldId, year, kind, o.what].join("_"), fieldId, year, kind, ...o });
 }
 const fieldAcres = (fieldId, year) => sum(recsFor(year).filter(r => r.fieldId === fieldId), r => r.acres) || byId(D.fields, fieldId)?.acres || 0;
+
+// ---------- farmers: one per field, from John Deere until someone sets it here (farmerSet) ----------
+const farmers = () => [...new Set(D.fields.filter(f => !f.gone).map(f => f.farmer).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+function setFarmer(f, name) {
+  name = farmers().find(x => x.toLowerCase() === name.trim().toLowerCase()) || name.trim();
+  if (name !== (f.farmer || "")) { f.farmer = name; f.farmerSet = true; }
+}
+const SORTS = [["status", "Sort: work left first"], ["farmer", "Sort: farmer"], ["name", "Sort: field name"], ["crop", "Sort: crop"]];
 
 // ---------- small pieces ----------
 const empty = (title, text, buttons = "") => `<div class="empty"><b>${title}</b>${text}${buttons ? `<div class="btns">${buttons}</div>` : ""}</div>`;
@@ -258,6 +267,7 @@ async function deereSync(all) {
         if (f) f.jd = jf.id; else { f = { id: uid(), jd: jf.id, name: jf.name }; D.fields.push(f); }
       }
       f.name = jf.name; if (jf.acres) f.acres = +jf.acres.toFixed(1);
+      if (jf.farmer && !f.farmerSet) f.farmer = jf.farmer; // Operations Center calls the farmer a client
       return f;
     }).filter(f => !f.gone);
     const queue = [...jobs];
@@ -470,22 +480,36 @@ const pages = {
     const crops = cropsIn(recs);
     const bars = f => crops.map(c => { const l = recs.filter(r => r.crop === c); return meter(c, sum(l, f), sum(l, r => r.acres)); }).join("");
     const rank = r => r.harvDate ? 2 : isPlanted(r) ? 1 : 0;
-    const rows = [...recs].sort((a, b) => rank(a) - rank(b) || fieldName(a).localeCompare(fieldName(b)));
+    const rows = recs;
     // Tillage and spraying acres, out of every acre on this year's list.
     const ids = [...new Set([...recs.map(r => r.fieldId), ...open.map(f => f.id)])], allAc = sum(ids, id => fieldAcres(id, y));
     const workBars = (kind, whats) => whats.map(w => { const l = D.ops.filter(o => o.year === y && o.kind === kind && o.what === w && ids.includes(o.fieldId)); return l.length ? meter(kind === "spray" ? "Pass " + w : w, sum(l, o => fieldAcres(o.fieldId, y)), allAc) : ""; }).join("");
     const till = workBars("till", TOOLS), spray = workBars("spray", PASSES);
     const opCell = (kind, label, id, name) => { const l = opsFor(id, y, kind); return `<td class="l" data-l="${label}"><button class="ops" data-act="${kind}" data-id="${id}" aria-label="${label}, ${esc(name)}">${l.length ? l.map(o => `<span>${esc(opName(o))}${o.date ? ` <small>${shortDate(o.date)}</small>` : ""}</span>`).join("") : "Add"}</button></td>`; };
     const undo = (r, what) => ` <button class="link undo" data-act="undo" data-what="${what}" data-id="${r.id}" aria-label="Undo ${what}, ${esc(fieldName(r))}">Undo</button>`;
-    return `<div class="phead"><h1>Work progress</h1><div class="btns"><select data-act="year" aria-label="Crop year">${years.map(v => `<option${v === y ? " selected" : ""}>${v}</option>`).join("")}</select><button data-act="addrec">Add field or crop</button>${rows.length || open.length ? `<button data-act="delfields">Delete fields</button>` : ""}</div></div>
+    const sub = (crop, acres, farmer) => `<div class="phone note">${[crop && esc(crop), acres && num(acres, 1) + " ac", farmer && esc(farmer)].filter(Boolean).join(", ")}</div>`;
+    const farmerCell = f => `<td class="l desk">${esc(f?.farmer) || "–"}</td>`;
+    const lines = [
+      ...rows.map(r => ({ r, f: fieldOf(r), name: fieldName(r), crop: r.crop, rank: rank(r), html: `<tr><td><button class="link" data-act="rec" data-id="${r.id}">${esc(fieldName(r))}</button>${sub(r.crop, r.acres, fieldOf(r)?.farmer)}</td>${farmerCell(fieldOf(r))}<td class="l desk">${esc(r.crop)}</td><td class="desk">${r.acres ? num(r.acres, 1) : "–"}</td>
+          ${opCell("till", "Tillage", r.fieldId, fieldName(r))}<td class="l" data-l="Planted">${r.plantDate ? shortDate(r.plantDate) + partial(r.plantAc, r.acres) + (r.harvDate ? "" : undo(r, "planted")) : r.harvDate ? "Yes" : `<button data-act="planted" data-id="${r.id}">Planted today</button>`}</td>
+          ${opCell("spray", "Spraying", r.fieldId, fieldName(r))}<td class="l" data-l="Harvested">${r.harvDate ? shortDate(r.harvDate) + partial(r.harvAc, r.acres) + undo(r, "harvested") : isPlanted(r) ? `<button data-act="harvested" data-id="${r.id}">Record harvest</button>` : "–"}</td><td data-l="Yield">${yieldOf(r) != null ? num(yieldOf(r), 1) + " bu" : "–"}</td></tr>` })),
+      ...open.map(f => ({ f, name: f.name, crop: "", rank: 3, html: `<tr><td><button class="link" data-act="setcrop" data-id="${f.id}">${esc(f.name)}</button>${sub("", f.acres, f.farmer)}</td>${farmerCell(f)}<td class="l desk">–</td><td class="desk">${f.acres ? num(f.acres, 1) : "–"}</td>${opCell("till", "Tillage", f.id, f.name)}<td class="l" data-l="Planted"><button data-act="setcrop" data-id="${f.id}">Choose crop</button></td>${opCell("spray", "Spraying", f.id, f.name)}<td class="l" data-l="Harvested">–</td><td data-l="Yield">–</td></tr>` })),
+    ];
+    // Blank crops and farmers go last.
+    const last = (a, b) => !a - !b || (a || "").localeCompare(b || ""), byStatus = (a, b) => a.rank - b.rank || a.name.localeCompare(b.name);
+    lines.sort({ farmer: (a, b) => last(a.f?.farmer, b.f?.farmer) || byStatus(a, b), name: (a, b) => a.name.localeCompare(b.name), crop: (a, b) => last(a.crop, b.crop) || byStatus(a, b) }[view.sort] || byStatus);
+    const grouped = view.sort === "farmer" && lines.some(l => l.f?.farmer);
+    const groupRow = who => {
+      const l = lines.filter(x => (x.f?.farmer || "") === who), rs = l.filter(x => x.r).map(x => x.r), fields = new Set(l.map(x => x.f?.id)), ac = sum([...fields], id => fieldAcres(id, y));
+      return `<tr class="grp"><td class="l" colspan="9"><b>${esc(who) || "No farmer set"}</b> <span class="note">${fields.size} field${fields.size === 1 ? "" : "s"}, ${num(ac)} ac${rs.length ? `, ${num(sum(rs, plantedAc))} planted, ${num(sum(rs, harvAc))} harvested` : ""}</span></td></tr>`;
+    };
+    const body = lines.map((l, i) => (grouped && (!i || (lines[i - 1].f?.farmer || "") !== (l.f?.farmer || "")) ? groupRow(l.f?.farmer || "") : "") + l.html).join("");
+    return `<div class="phead"><h1>Work progress</h1><div class="btns"><select data-act="year" aria-label="Crop year">${years.map(v => `<option${v === y ? " selected" : ""}>${v}</option>`).join("")}</select><button data-act="addrec">Add field or crop</button>${rows.length || open.length ? `<button data-act="setfarmers">Set farmers</button><button data-act="delfields">Delete fields</button>` : ""}</div></div>
       ${deereBox(false)}
       ${crops.length ? `<div class="pair"><div class="card"><h2>Planting</h2>${bars(plantedAc)}</div><div class="card"><h2>Harvest</h2>${bars(harvAc)}</div></div>` : ""}
       ${till || spray ? `<div class="pair">${till ? `<div class="card"><h2>Tillage</h2>${till}</div>` : ""}${spray ? `<div class="card"><h2>Spraying</h2>${spray}</div>` : ""}</div>` : ""}
-      <div class="card"><h2>${y} fields</h2>${rows.length || open.length ? `<div class="tbl"><table class="work"><thead><tr><th>Field</th><th class="l desk">Crop</th><th class="desk">Acres</th><th class="l">Tillage</th><th class="l">Planted</th><th class="l">Spraying</th><th class="l">Harvested</th><th>Yield</th></tr></thead><tbody>
-        ${rows.map(r => `<tr><td><button class="link" data-act="rec" data-id="${r.id}">${esc(fieldName(r))}</button><div class="phone note">${esc(r.crop)}, ${num(r.acres, 1)} ac</div></td><td class="l desk">${esc(r.crop)}</td><td class="desk">${r.acres ? num(r.acres, 1) : "–"}</td>
-          ${opCell("till", "Tillage", r.fieldId, fieldName(r))}<td class="l" data-l="Planted">${r.plantDate ? shortDate(r.plantDate) + partial(r.plantAc, r.acres) + (r.harvDate ? "" : undo(r, "planted")) : r.harvDate ? "Yes" : `<button data-act="planted" data-id="${r.id}">Planted today</button>`}</td>
-          ${opCell("spray", "Spraying", r.fieldId, fieldName(r))}<td class="l" data-l="Harvested">${r.harvDate ? shortDate(r.harvDate) + partial(r.harvAc, r.acres) + undo(r, "harvested") : isPlanted(r) ? `<button data-act="harvested" data-id="${r.id}">Record harvest</button>` : "–"}</td><td data-l="Yield">${yieldOf(r) != null ? num(yieldOf(r), 1) + " bu" : "–"}</td></tr>`).join("")}
-        ${open.sort((a, b) => a.name.localeCompare(b.name)).map(f => `<tr><td><button class="link" data-act="setcrop" data-id="${f.id}">${esc(f.name)}</button>${f.acres ? `<div class="phone note">${num(f.acres, 1)} ac</div>` : ""}</td><td class="l desk">–</td><td class="desk">${f.acres ? num(f.acres, 1) : "–"}</td>${opCell("till", "Tillage", f.id, f.name)}<td class="l" data-l="Planted"><button data-act="setcrop" data-id="${f.id}">Choose crop</button></td>${opCell("spray", "Spraying", f.id, f.name)}<td class="l" data-l="Harvested">–</td><td data-l="Yield">–</td></tr>`).join("")}
+      <div class="card"><div class="phead" style="margin:0 0 10px"><h2 style="margin:0">${y} fields</h2>${lines.length > 1 ? `<select data-act="sort" aria-label="Sort fields">${SORTS.map(([k, l]) => `<option value="${k}"${k === view.sort ? " selected" : ""}>${l}</option>`).join("")}</select>` : ""}</div>${view.sort === "farmer" && lines.length && !grouped ? `<p class="sub">No farmers are set yet. Use Set farmers above to put a name on each field.</p>` : ""}${rows.length || open.length ? `<div class="tbl"><table class="work"><thead><tr><th>Field</th><th class="l desk">Farmer</th><th class="l desk">Crop</th><th class="desk">Acres</th><th class="l">Tillage</th><th class="l">Planted</th><th class="l">Spraying</th><th class="l">Harvested</th><th>Yield</th></tr></thead><tbody>
+        ${body}
         </tbody></table></div><p class="note" style="margin:10px 0 0">A field counts as finished once 90% of its acres are logged. Tap a field name to correct or delete it.</p>`
         : empty("No fields yet", deere?.configured ? "Update from John Deere above, or add a field by hand." : "Add a field with its acres and crop to start tracking.", `<button class="pri" data-act="addrec">Add a field</button>`)}</div>`;
   },
@@ -588,6 +612,7 @@ function recForm(r, preset = {}) {
       { k: "crop", label: "Crop", value: v.crop, required: true, list: allCrops() },
       { k: "year", label: "Crop year", type: "number", value: v.year ?? view.year, required: true, min: 1950, max: THIS_YEAR + 2 },
       { k: "acres", label: "Acres", type: "number", value: v.acres, required: true },
+      { k: "farmer", label: "Farmer", value: (f || preset.field)?.farmer, full: true, list: farmers() },
       { k: "plantDate", label: "Planted (last day)", type: "date", value: v.plantDate }, { k: "plantAc", label: "Acres planted, if not all", type: "number", value: v.plantAc },
       { k: "harvDate", label: "Harvested (last day)", type: "date", value: v.harvDate }, { k: "harvAc", label: "Acres harvested, if not all", type: "number", value: v.harvAc },
       { k: "bu", label: "Total bushels", type: "number", value: v.bu }, { k: "yld", label: "or yield (bu/ac)", type: "number", value: "", hint: "Fill in either one." },
@@ -598,6 +623,7 @@ function recForm(r, preset = {}) {
       const clash = D.recs.find(o => o !== r && o.fieldId === fld.id && o.year === x.year && o.crop === crop);
       if (clash) return `${fld.name} already has ${crop} in ${x.year}. Tap it in the list to change it.`;
       if (!isNew) fld.name = x.name;
+      if (!isNew || x.farmer) setFarmer(fld, x.farmer || "");
       const t = r || { id: uid(), fieldId: fld.id };
       const n = { acres: x.acres, plantDate: x.plantDate, plantAc: x.plantAc, harvDate: x.harvDate, harvAc: x.harvAc, bu: x.yld != null ? Math.round(x.yld * (x.harvAc || x.acres)) : x.bu };
       markEdited(t, Object.keys(n).filter(k => (n[k] || null) !== (t[k] || null)));
@@ -611,8 +637,24 @@ function recForm(r, preset = {}) {
     extra: target && !twoCrops ? { label: "Delete field", run: () => deleteForm([target.id]) } : null,
   });
 }
+// The fields on this year's Work progress list.
+const fieldsIn = y => D.fields.filter(f => !f.gone && (recsFor(y).some(r => r.fieldId === f.id) || (!f.hidden && !dropped(f, y)))).sort((a, b) => a.name.localeCompare(b.name));
+function farmerForm() {
+  form({
+    title: "Set farmers", intro: "Enter a farmer, then check every field they farm. This applies to all years, and John Deere updates won't change it.",
+    fields: [
+      { k: "farmer", label: "Farmer", value: "", full: true, list: farmers(), hint: "Leave blank to clear the farmer from the checked fields." },
+      { k: "list", type: "html", html: `<div class="picks">${fieldsIn(view.year).map(f => `<label><input type="checkbox" name="pick" value="${esc(f.id)}"> <span>${esc(f.name)} <span class="note">${esc(f.farmer) || "no farmer yet"}</span></span></label>`).join("")}</div>` },
+    ],
+    onSave: (v, el) => {
+      const ids = [...el.querySelectorAll("[name=pick]:checked")].map(i => i.value);
+      if (!ids.length) return "Check at least one field.";
+      for (const id of ids) setFarmer(byId(D.fields, id), v.farmer || "");
+    },
+  });
+}
 function deleteForm(picked = []) {
-  const y = view.year, here = D.fields.filter(f => !f.gone && (recsFor(y).some(r => r.fieldId === f.id) || (!f.hidden && !dropped(f, y)))).sort((a, b) => a.name.localeCompare(b.name));
+  const y = view.year, here = fieldsIn(y);
   form({
     title: picked.length === 1 ? `Delete ${byId(D.fields, picked[0]).name}?` : "Delete fields", submit: "Delete",
     fields: [
@@ -828,7 +870,7 @@ const actions = {
   addrec: () => recForm(null), rec: el => recForm(byId(D.recs, el.dataset.id)),
   addhist: () => recForm(null, { title: "Add a harvest", year: THIS_YEAR }),
   setcrop: el => { const f = byId(D.fields, el.dataset.id); recForm(null, { title: `${f.name}, ${view.year}`, name: f.name, acres: f.acres, field: f }); },
-  delfields: () => deleteForm(), undo: el => undoForm(byId(D.recs, el.dataset.id), el.dataset.what),
+  setfarmers: () => farmerForm(), delfields: () => deleteForm(), undo: el => undoForm(byId(D.recs, el.dataset.id), el.dataset.what),
   till: el => opsForm("till", byId(D.fields, el.dataset.id)), spray: el => opsForm("spray", byId(D.fields, el.dataset.id)),
   planted: el => { const r = byId(D.recs, el.dataset.id); r.plantDate = today(); markEdited(r, ["plantDate"]); save(); render(); },
   harvested: el => recForm(byId(D.recs, el.dataset.id), { harvDate: today() }),
@@ -855,7 +897,7 @@ page.addEventListener("click", e => { const el = e.target.closest("button[data-a
 page.addEventListener("keydown", e => { const el = e.target.closest("g[data-act]"); if (el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); actions[el.dataset.act]?.(el); } });
 page.addEventListener("change", e => {
   const el = e.target;
-  if (el.dataset.act === "year") view.year = +el.value; else if (el.dataset.act === "crop") view.crop = el.value; else if (el.dataset.act === "org") { D.org = el.value; save(); } else return;
+  if (el.dataset.act === "year") view.year = +el.value; else if (el.dataset.act === "crop") view.crop = el.value; else if (el.dataset.act === "sort") { view.sort = el.value; try { localStorage.setItem("farm-sort", el.value); } catch (e) { /* lasts until the page closes */ } } else if (el.dataset.act === "org") { D.org = el.value; save(); } else return;
   render();
 });
 

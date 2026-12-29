@@ -251,11 +251,13 @@ Object.assign(routes, {
   "GET /api/deere/farm-fields": async (req, res, s, url) => {
     const p = `/organizations/${encodeURIComponent(url.searchParams.get("org"))}/fields`;
     let fields;
-    try { fields = await deereAll(s, p + "?embed=activeBoundary", 100); }
-    catch (e) { if (e.code) throw e; fields = await deereAll(s, p, 100); } // acres are a bonus; names are enough to go on
+    // Acres and clients are a bonus; names are enough to go on.
+    for (const extra of ["?embed=activeBoundary,clients", "?embed=activeBoundary", ""]) {
+      try { fields = await deereAll(s, p + extra, 100); break; } catch (e) { if (e.code || !extra) throw e; }
+    }
     send(res, 200, fields.filter(f => !f.archived).map(f => {
       const b = f.activeBoundary || (f.boundaries || []).find(b => b.active);
-      return { id: f.id, name: f.name, acres: acresOf(b?.workableArea) || acresOf(b?.area) };
+      return { id: f.id, name: f.name, acres: acresOf(b?.workableArea) || acresOf(b?.area), farmer: [f.clients].flat()[0]?.clients?.[0]?.name || [f.clients].flat()[0]?.name || "" };
     }));
   },
 
