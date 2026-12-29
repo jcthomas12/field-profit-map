@@ -50,3 +50,8 @@ dialog .err{color:var(--bad);font-size:14px;margin:6px 0 0}dialog .btns{justify-
 @media(max-width:600px){.tbl .desk{display:none}.phone{display:block}}
 @media(max-width:600px){.tbl td.l,.tbl th.l{padding-left:4px}.tbl button:not(.link){padding:8px 10px;font-size:14px}}
 @media(max-width:600px){.tbl td:first-child .link{min-width:78px}}
+/* The logo's navy lettering needs a white backing in dark mode. On phones it scrolls away and the tabs stay put. */
+.brand{flex:none;line-height:0;background:#fff;border-radius:8px}
+.brand img{display:block;width:auto;height:72px}
+@media(prefers-color-scheme:dark){.brand{padding:5px 9px}}
+@media(max-width:860px){.top{top:-86px}.brand{align-self:center}}
