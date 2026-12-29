@@ -93,3 +93,8 @@ body{background:var(--navy)}
 @media(max-width:860px){.yardpage{grid-template-columns:minmax(0,1fr)}}
 .work .grp td{background:var(--track);padding:9px 10px;border-radius:5px;white-space:normal}.work .grp b{font-size:16px}
 @media(max-width:700px){.tbl .work .grp{padding:10px 0 0;border:0}.tbl .work .grp td{padding:9px 10px}}
+/* Equipment service. */
+.gearlist{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}.gearlist button{padding:12px 14px}.gearlist small{margin-top:3px}.gearlist b{font-size:16px}
+.jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:0 12px;max-height:none}@media(max-width:460px){.jobs{grid-template-columns:1fr 1fr;padding:4px 10px}.jobs label{font-size:14px;gap:7px}}
+.wrapcell{white-space:normal!important;min-width:140px}.backlink{background:none;border:0;padding:6px 0;color:#fff;text-decoration:underline;font-size:15px}
+.kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.kinds button{max-width:none}.kinds b{font-size:15px}

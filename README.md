@@ -6,6 +6,7 @@ One place for the farm, opening on a Home screen that sums up every tab:
   plus tillage and up to four spray passes per field. Sorts by farmer, who comes from the John Deere client or is set by hand.
 - **Irrigation:** water applied, dates and fertigation for each pivot, with inches and N totals for the season.
 - **Bins:** drawn maps of the home yard and Bergen Binsite; tap a bin or pick it from the list. Other storage covers bags, piles, sheds and elevators. What's in each bin, room left, and a log of grain in and out. Measure by bushels or grain depth.
+- **Service:** vehicles, tractors, harvest, planting, tillage and miscellaneous equipment, with a log of the work done on each piece, with date, hours or miles, cost and who did it.
 - **Insurance:** guarantee, the yield that triggers a payment, an estimated payment, and due dates.
   Estimates only: RP pays on the higher of projected and harvest price (capped at twice projected), RP-HPE and YP on projected.
 - **Weather:** National Weather Service forecast and alerts, with daily rain and growing degree units from RCC ACIS (PRISM). U.S. only.

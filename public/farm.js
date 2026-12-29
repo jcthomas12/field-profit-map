@@ -20,7 +20,7 @@ const THIS_YEAR = new Date().getFullYear();
 // ---------- saved data ----------
 const KEY = "farm-dash";
 const blank = () => ({
-  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [],
+  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [], gear: [], svc: [],
   pivots: [{ id: "sidehill", name: "Sidehill Pivot", acres: null, crop: "" }, { id: "creek", name: "Creek Pivot", acres: null, crop: "" }],
   // Usual dates for spring-planted corn and soybeans; editable, since they vary by county and crop.
   dates: [
@@ -39,7 +39,7 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(D)); saveFailed = false; } catch (e) { saveFailed = true; }
   sync.changed();
 }
-const view = { year: THIS_YEAR, crop: "", syncing: "", syncMsg: "", yard: "home", bin: "", sort: "status" };
+const view = { year: THIS_YEAR, crop: "", syncing: "", syncMsg: "", yard: "home", bin: "", sort: "status", gear: "", kind: "Vehicles" };
 try { view.sort = localStorage.getItem("farm-sort") || "status"; } catch (e) { /* starts on the usual order */ }
 
 // ---------- records: one per field, crop and year ----------
@@ -427,6 +427,24 @@ const fullPct = b => b.cap ? Math.min(100, inBin(b) / b.cap * 100) : 0;
 const drawPct = b => b.cap ? fullPct(b) : inBin(b) ? 50 : 0;   // half full when the size isn't known
 const grainColor = c => /corn/i.test(c) ? "#f0b429" : /soy|bean/i.test(c) ? "#7fae45" : "#c9813f";
 
+// ---------- equipment service: a list of equipment and a log of what was done to it ----------
+// gear: { id, name, kind, model, year, serial, meter: "hours" | "miles" | "", note }
+// svc:  { id, gearId, date, at, jobs: [names from JOBS], work, reading, cost, by, note }
+const KINDS = ["Vehicles", "Tractors", "Harvest equipment", "Planting equipment", "Tillage", "Miscellaneous"];
+const JOBS = ["Oil and filter", "Fuel filters", "Air filters", "Hydraulic oil or filter", "Greased", "Coolant", "Belts or chains", "Tires", "Battery", "Brakes", "Inspection"];
+const fullDate = s => s ? new Date(s + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
+const newSvcFirst = (a, b) => b.date.localeCompare(a.date) || b.at - a.at;
+const svcFor = g => D.svc.filter(s => s.gearId === g.id).sort(newSvcFirst);
+const svcText = s => cap1([...s.jobs, s.work].filter(Boolean).join(", "));
+const readingText = (g, s) => s.reading != null ? `${num(s.reading)}${g?.meter ? (g.meter === "miles" ? " mi" : " hr") : ""}` : "";
+function svcTable(list, withName) {
+  return `<div class="tbl"><table><thead><tr><th>Date</th>${withName ? `<th class="l desk">Equipment</th>` : ""}<th class="l">Work done</th><th class="desk">Hours or miles</th><th>Cost</th></tr></thead><tbody>${list.map(s => {
+    const g = byId(D.gear, s.gearId), read = readingText(g, s), extra = [s.by, s.note].filter(Boolean).join(". ");
+    return `<tr><td><button class="link" data-act="edsvc" data-id="${s.id}">${fullDate(s.date)}</button></td>${withName ? `<td class="l wrapcell desk">${esc(g?.name)}</td>` : ""}<td class="l wrapcell">${withName ? `<b class="phone">${esc(g?.name)}</b>` : ""}${esc(svcText(s))}${extra ? `<div class="note">${esc(extra)}</div>` : ""}${read ? `<div class="phone note">${read}</div>` : ""}</td><td class="desk">${read || "–"}</td><td>${s.cost ? usd(s.cost) : "–"}</td></tr>`;
+  }).join("")}</tbody></table></div><p class="note" style="margin:10px 0 0">Tap a date to correct or delete an entry.</p>`;
+}
+
 // ---------- pages ----------
 const pages = {
   home() {
@@ -447,6 +465,10 @@ const pages = {
     const T = binTotals();
     const bins = D.bins.length ? `<p><span class="big">${num(T.stored)} bu</span><span class="sub">in storage, ${T.cap ? `${T.pct}% of ${num(T.cap)} bu capacity` : "no capacities entered yet"}</span></p><p class="note">${Object.entries(T.by).map(([c, n]) => `${esc(c)} ${num(n)} bu`).join(" · ")}</p>`
       : `<p class="sub">Tap a bin on a yard map to start tracking what's in it.</p>`;
+    // Service
+    const done = D.svc.filter(s => byId(D.gear, s.gearId)).sort(newSvcFirst).slice(0, 3);
+    const service = done.length ? done.map(s => `<p><b>${esc(byId(D.gear, s.gearId)?.name)}</b> ${esc(svcText(s))}<br><span class="note">${fullDate(s.date)}</span></p>`).join("")
+      : `<p class="sub">${D.gear.length ? "No service logged yet." : "Add your equipment to keep a record of the service done on it."}</p>`;
     // Insurance
     const py = Math.max(...D.pols.map(p => p.year), 0), pols = D.pols.filter(p => p.year === py), next = upcoming()[0];
     const ins = (pols.length ? `<p><span class="big">${usd(sum(pols, p => coverage(p).total))}</span><span class="sub">${py} guarantee on ${num(sum(pols, p => p.acres))} acres</span></p>` : `<p class="sub">Add your coverage to see guarantees and what yield would trigger a payment.</p>`)
@@ -466,6 +488,7 @@ const pages = {
       ${card("work", `${THIS_YEAR} work progress`, work, "Open work progress")}
       ${card("irrigation", "Irrigation", irr, wet.length ? "Open irrigation" : "Log water")}
       ${card("bins", "Bin storage", bins, "Open bins")}
+      ${card("service", "Equipment service", service, D.gear.length ? "Open service" : "Add equipment")}
       ${card("insurance", "Crop insurance", ins, pols.length ? "Open insurance" : "Add coverage")}
       ${card("history", "Production history", hist, "Open history")}
       ${card("map", "Field profit", profit, "Open profit map")}
@@ -550,6 +573,26 @@ const pages = {
       </div>
       ${yard ? `<p class="note">Drawn from your aerial photo, not to scale. Bins fill gold for corn, green for soybeans and brown for anything else. A bin with grain but no capacity entered shows half full.</p>` : ""}
       ${D.bins.some(b => b.moves.length) ? `<div class="card" style="margin-top:14px"><h2>Recent activity</h2><div class="tbl"><table><thead><tr><th>Date</th><th class="l">Bin</th><th class="l">Note</th><th>Bushels</th></tr></thead><tbody>${D.bins.flatMap(b => b.moves.map(m => ({ b, m }))).sort((x, z) => z.m.date.localeCompare(x.m.date) || z.m.at - x.m.at).slice(0, 25).map(({ b, m }) => `<tr><td>${shortDate(m.date)}</td><td class="l">${esc(b.name)}</td><td class="l">${esc(m.note)}</td><td>${m.bu >= 0 ? "+" : "−"}${num(Math.abs(m.bu))}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
+  },
+
+  service() {
+    const g = byId(D.gear, view.gear), year = String(THIS_YEAR), spent = l => usd(sum(l.filter(s => s.date.startsWith(year)), s => s.cost));
+    if (g) {
+      const log = svcFor(g), read = log.find(s => s.reading != null);
+      return `<div class="phead"><div><button class="backlink" data-act="gearall">Back to ${esc(g.kind.toLowerCase())}</button><h1>${esc(g.name)}</h1><span class="sub">${[g.kind, [g.year, g.model].filter(Boolean).join(" "), g.serial && "Serial " + g.serial].filter(Boolean).map(esc).join(" · ")}</span></div><div class="btns"><button class="pri" data-act="logsvc" data-id="${g.id}">Log service</button><button data-act="gearedit" data-id="${g.id}">Edit</button></div></div>
+        ${log.length ? `<div class="kpis">${kpi("Last service", fullDate(log[0].date))}${read ? kpi("Last reading", readingText(g, read)) : ""}${kpi(`Spent in ${year}`, spent(log))}${kpi("Spent in all", usd(sum(log, s => s.cost)))}</div>` : ""}
+        ${g.note ? `<div class="card"><h2>Notes</h2><p style="margin:0">${esc(g.note)}</p></div>` : ""}
+        <div class="card"><h2>Service log</h2>${log.length ? svcTable(log) : `<p class="sub" style="margin:0">Nothing logged yet.</p>`}</div>`;
+    }
+    const kind = view.kind, here = D.gear.filter(x => x.kind === kind).sort((a, b) => a.name.localeCompare(b.name)), log = D.svc.filter(s => here.some(x => x.id === s.gearId)).sort(newSvcFirst);
+    return `<div class="phead"><h1>Equipment service</h1><div class="btns">${D.gear.length ? `<button class="pri" data-act="logsvc">Log service</button>` : ""}<button data-act="addgear">Add equipment</button></div></div>
+      <div class="yards kinds" role="group" aria-label="Type of equipment">${KINDS.map(k => { const n = D.gear.filter(x => x.kind === k).length; return `<button data-act="kind" data-id="${k}" aria-pressed="${k === kind}"><b>${k}</b><span>${n || "None yet"}</span></button>`; }).join("")}</div>
+      ${log.length ? `<div class="kpis">${kpi(`Services in ${year}`, log.filter(s => s.date.startsWith(year)).length)}${kpi(`Spent in ${year}`, spent(log))}</div>` : ""}
+      <div class="card">${here.length ? `<h2>${kind}</h2><div class="binlist gearlist">${here.map(x => {
+        const last = svcFor(x)[0];
+        return `<button data-act="gear" data-id="${x.id}"><span><b>${esc(x.name)}</b><small>${last ? `${fullDate(last.date)}: ${esc(svcText(last))}` : "Nothing logged yet"}</small></span></button>`;
+      }).join("")}</div>` : empty(`No ${kind.toLowerCase()} yet`, "Add each piece, then log the service you do on it.", `<button class="pri" data-act="addgear">Add equipment</button>`)}</div>
+      ${log.length ? `<div class="card"><h2>Recent service</h2>${svcTable(log.slice(0, 25), true)}</div>` : ""}`;
   },
 
   insurance() {
@@ -785,6 +828,48 @@ function moveForm(b, kind) {
     onSave: v => { const n = v.bu ?? (v.depth != null ? cylinder(b.dia, v.depth) : null); if (n == null) return "Enter bushels" + (b.dia ? " or a depth." : "."); log(Math.round(n) - have, v, "Measured"); },
   });
 }
+function gearForm(g) {
+  form({
+    title: g ? `Edit ${g.name}` : "Add equipment",
+    fields: [
+      { k: "name", label: "Name", value: g?.name, required: true, full: true },
+      { k: "kind", label: "Type", type: "select", options: KINDS, value: g?.kind || view.kind }, { k: "meter", label: "Reading", type: "select", options: [["hours", "Hours"], ["miles", "Miles"], ["", "None"]], value: g ? g.meter : view.kind === "Vehicles" ? "miles" : "hours" },
+      { k: "model", label: "Make and model", value: g?.model }, { k: "year", label: "Year", type: "number", value: g?.year, min: 1900, max: THIS_YEAR + 2 },
+      { k: "serial", label: "Serial number or VIN", value: g?.serial, full: true }, { k: "note", label: "Notes, such as filter numbers or oil type", value: g?.note, full: true },
+    ],
+    onSave: v => {
+      if (D.gear.some(x => x !== g && x.name.toLowerCase() === v.name.toLowerCase())) return `${v.name} is already on the list.`;
+      if (g) Object.assign(g, v); else D.gear.push({ id: uid(), ...v });
+      view.kind = v.kind;
+    },
+    onDelete: g && (() => { D.gear = D.gear.filter(x => x !== g); D.svc = D.svc.filter(s => s.gearId !== g.id); view.gear = ""; }), deleteLabel: g && svcFor(g).length ? "Delete it and its log" : "Delete",
+  });
+  // Vehicles usually go by miles and the rest by hours, so a new piece follows its type.
+  if (!g) dlg.querySelector("#f_kind").onchange = e => { dlg.querySelector("#f_meter").value = e.target.value === "Vehicles" ? "miles" : "hours"; };
+}
+function svcForm(g, s) {
+  const meter = g?.meter;
+  form({
+    title: s ? `Edit service, ${g.name}` : g ? `Log service, ${g.name}` : "Log service",
+    fields: [
+      ...(g ? [] : [{ k: "gear", label: "Equipment", type: "select", full: true, options: [["", "Choose equipment"], ...[...D.gear].sort((a, b) => (b.kind === view.kind) - (a.kind === view.kind) || a.name.localeCompare(b.name)).map(x => [x.id, x.name])] }]),
+      { k: "jobs", type: "html", html: `<div class="picks jobs">${JOBS.map(j => `<label><input type="checkbox" name="pick" value="${j}"${s?.jobs.includes(j) ? " checked" : ""}> ${j}</label>`).join("")}</div>` },
+      { k: "work", label: "Repairs or other work", value: s?.work, full: true },
+      { k: "date", label: "Date", type: "date", value: s?.date || today(), required: true }, ...(meter === "" && s?.reading == null ? [] : [{ k: "reading", label: meter ? cap1(meter) : "Hours or miles", type: "number", value: s?.reading }]),
+      { k: "cost", label: "Cost ($)", type: "number", value: s?.cost }, { k: "by", label: "Done by", value: s?.by, list: [...new Set(D.svc.map(x => x.by).filter(Boolean))] },
+      { k: "note", label: "Note, such as parts used", value: s?.note, full: true },
+    ],
+    onSave: (v, el) => {
+      const jobs = [...el.querySelectorAll("[name=pick]:checked")].map(i => i.value), gearId = g?.id || v.gear;
+      if (!gearId) return "Choose the equipment.";
+      if (!jobs.length && !v.work) return "Check what was done, or describe it.";
+      const n = { gearId, date: v.date, jobs, work: v.work, reading: v.reading ?? null, cost: v.cost, by: v.by, note: v.note };
+      if (s) Object.assign(s, n); else D.svc.push({ id: uid(), at: Date.now(), ...n });
+      view.kind = byId(D.gear, gearId).kind;
+    },
+    onDelete: s && (() => { D.svc = D.svc.filter(x => x !== s); }), deleteLabel: "Delete entry",
+  });
+}
 function polForm(p) {
   const aph = c => avgYield(D.recs.filter(r => r.crop === c));
   const hint = ["Corn", "Soybeans"].filter(c => aph(c) != null).map(c => `${c} ${num(aph(c), 1)}`).join(", ");
@@ -878,6 +963,10 @@ const actions = {
   addpivot: () => pivotForm(null), pivot: el => pivotForm(byId(D.pivots, el.dataset.id)),
   yard: el => { view.yard = el.dataset.id; view.bin = ""; render(); },
   pick: el => pickBin(el), picklist: el => pickBin(el, true),
+  addgear: () => gearForm(null), gearedit: el => gearForm(byId(D.gear, el.dataset.id)),
+  kind: el => { view.kind = el.dataset.id; render(); page.querySelector('.kinds [aria-pressed=true]').focus({ preventScroll: true }); },
+  gear: el => { view.gear = el.dataset.id; render(); scrollTo(0, 0); }, gearall: () => { view.gear = ""; render(); scrollTo(0, 0); },
+  logsvc: el => svcForm(byId(D.gear, el.dataset.id)), edsvc: el => { const s = byId(D.svc, el.dataset.id); svcForm(byId(D.gear, s.gearId), s); },
   addbin: () => binForm(null), bin: el => binForm(findBin(el.dataset.id)),
   fill: el => moveForm(findBin(el.dataset.id), "fill"), haul: el => moveForm(findBin(el.dataset.id), "haul"), measure: el => moveForm(findBin(el.dataset.id), "measure"),
   addpol: () => polForm(null), pol: el => polForm(byId(D.pols, el.dataset.id)),
@@ -915,7 +1004,7 @@ function go() {
     const on = a.hash === "#" + (t || h) || a.dataset.also === h;
     if (on) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "center" }); } else a.removeAttribute("aria-current");
   }
-  view.importMsg = ""; if (!view.syncing) view.syncMsg = "";
+  view.importMsg = ""; view.gear = ""; if (!view.syncing) view.syncMsg = "";
   if (dlg.open) dlg.close();
   render(); scrollTo(0, 0);
   if (["home", "weather", "irrigation"].includes(t)) loadWeather();
