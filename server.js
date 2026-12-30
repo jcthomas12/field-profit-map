@@ -311,12 +311,16 @@ Object.assign(routes, {
     try {
       send(res, 200, await cached(`wx${p.lat},${p.lon}`, 20, async () => {
         const at = await getJson(`https://api.weather.gov/points/${p.lat},${p.lon}`);
-        const [fc, al] = await Promise.allSettled([
+        const [fc, al, hr] = await Promise.allSettled([
           getJson(at.properties.forecast),
           getJson(`https://api.weather.gov/alerts/active?point=${p.lat},${p.lon}`),
+          getJson(at.properties.forecastHourly),
         ]);
         if (fc.status === "rejected") throw fc.reason;
+        // This hour's forecast is the closest thing to "right now". Without it, the page goes by today's.
+        const h = hr.status === "fulfilled" ? hr.value.properties?.periods?.find(d => new Date(d.endTime) > Date.now()) : null;
         return {
+          now: h ? { temp: h.temperature, short: h.shortForecast, rain: h.probabilityOfPrecipitation?.value ?? null, wind: h.windSpeed, dir: h.windDirection } : null,
           periods: fc.value.properties.periods.map(d => ({
             name: d.name, day: d.isDaytime, start: d.startTime, temp: d.temperature, rain: d.probabilityOfPrecipitation?.value ?? null,
             wind: d.windSpeed, dir: d.windDirection, short: d.shortForecast, detail: d.detailedForecast,

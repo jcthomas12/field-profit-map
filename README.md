@@ -10,7 +10,7 @@ One place for the farm, opening on a Home screen that sums up every tab:
 - **Insurance:** guarantee, the yield that triggers a payment, an estimated payment, and due dates.
   Also keeps documents (PDFs and photos, up to 25 MB each) in the database, for devices that are signed in to sync.
   Estimates only: RP pays on the higher of projected and harvest price (capped at twice projected), RP-HPE and YP on projected.
-- **Weather:** National Weather Service forecast and alerts, with daily rain and growing degree units from RCC ACIS (PRISM). U.S. only.
+- **Weather:** National Weather Service forecast and alerts over a moving sky that matches the weather (still if the device asks for less motion), with daily rain and growing degree units from RCC ACIS (PRISM). U.S. only.
 - **History:** yields by crop, field and year from John Deere, a CSV (`field, year, crop, acres, yield`), or by hand.
 - **Field profit:** the profit map and Inputs pages described below.
 

@@ -344,6 +344,18 @@ async function loadWeather(force) {
   if (D.loc && D.loc.lat + "," + D.loc.lon !== key) loadWeather(); // location changed while loading
 }
 const alertsHtml = () => (wx.fc?.alerts || []).map(a => `<div class="alert"><b>${esc(a.event)}</b> ${a.expires ? "until " + esc(new Date(a.expires).toLocaleString(undefined, { weekday: "short", hour: "numeric" })) : ""}<br><span class="note">${esc(a.headline)}</span></div>`).join("");
+// Right now: this hour's forecast, or today's if that didn't come through.
+const wxNow = () => wx.fc?.now || wx.fc?.periods?.[0];
+// Classes and settings for the sky behind the forecast. Nothing until there's a forecast to show.
+function skyBox() {
+  const n = wxNow(); if (!n) return { cls: "", attr: "" };
+  const s = Sky.scene(n.short, n.rain), night = Sky.dark(D.loc.lat, D.loc.lon);
+  return { cls: ` sky sky-${s.kind}${night ? " night" : ""}`, attr: ` data-sky="${s.kind}" data-night="${night ? 1 : ""}" data-amount="${s.amount}" data-wind="${Math.max(0, ...(String(n.wind).match(/\d+/g) || []).map(Number))}"` };
+}
+function nowHtml() {
+  const n = wxNow(), p = wx.fc.periods, hi = p.find(d => d.day), lo = p.find(d => !d.day);
+  return `<div class="wxnow"><span class="deg">${n.temp}°</span><div><b>${esc(n.short)}</b><span class="sub">${wx.fc.now ? [p[0]?.day && hi && `High ${hi.temp}°`, lo && `Low ${lo.temp}°`, n.wind && `Wind ${n.dir || ""} ${n.wind}`].filter(Boolean).map(esc).join(" · ") : esc(p[0].name)}</span></div></div>`;
+}
 // Pairs each day's forecast with the following night's low.
 function dayCards() {
   const p = wx.fc?.periods || [], out = [];
@@ -351,7 +363,7 @@ function dayCards() {
     if (d.day) out.push({ d, lo: p[i + 1]?.temp });
     else if (i === 0) out.push({ d, lo: null });
   });
-  return out.slice(0, 7).map(({ d, lo }) => `<div class="day" title="${esc(d.detail)}"><b>${esc(d.name)}</b><strong>${d.temp}°</strong>${lo != null ? ` <span class="sub">/ ${lo}°</span>` : ""}<div>${esc(d.short)}</div><div class="sub">${d.rain != null ? d.rain + "% precip<br>" : ""}${esc(d.dir)} ${esc(d.wind)}</div></div>`).join("");
+  return out.slice(0, 7).map(({ d, lo }) => `<div class="day sky-${Sky.read(d.short).kind}${d.day ? "" : " night"}" title="${esc(d.detail)}"><b>${esc(d.name)}</b>${Sky.icon(d.short, !d.day)}<strong>${d.temp}°</strong>${lo != null ? ` <span class="sub">/ ${lo}°</span>` : ""}<div>${esc(d.short)}</div><div class="sub">${d.rain != null ? d.rain + "% precip<br>" : ""}${esc(d.dir)} ${esc(d.wind)}</div></div>`).join("");
 }
 // Corn growing degree units, 86/50 method.
 const gdu = d => d.hi == null || d.lo == null ? 0 : Math.max(0, (Math.min(86, Math.max(50, d.hi)) + Math.min(86, Math.max(50, d.lo))) / 2 - 50);
@@ -452,11 +464,11 @@ function svcTable(list, withName) {
 // ---------- pages ----------
 const pages = {
   home() {
-    const card = (href, title, body, go, cls = "") => `<section class="card ${cls}"><h2><a href="#${href}">${title}</a></h2>${body}<a class="go" href="#${href}">${go}</a></section>`;
+    const card = (href, title, body, go, cls = "", attr = "") => `<section class="card ${cls}"${attr}><h2><a href="#${href}">${title}</a></h2>${body}<a class="go" href="#${href}">${go}</a></section>`;
     // Weather
-    const now = wx.fc?.periods?.[0];
+    const now = wxNow(), sky = skyBox();
     const weather = !D.loc ? `<p class="sub">Set your farm's location to see the forecast, storm alerts and rainfall.</p><div><button class="pri" data-act="loc">Set location</button></div>`
-      : now ? `<p><span class="big">${now.temp}° <span class="sub" style="font-size:15px;font-weight:400">${esc(now.name)}, ${esc(now.short)}</span></span></p><div class="days">${dayCards()}</div>${wx.rain ? `<p class="note" style="margin-top:10px">Rain in the last 7 days: <b>${rainIn(7)}</b> · last 30 days: <b>${rainIn(30)}</b></p>` : ""}`
+      : now ? `${nowHtml()}<div class="days">${dayCards()}</div>${wx.rain ? `<p class="note" style="margin-top:10px">Rain in the last 7 days: <b>${rainIn(7)}</b> · last 30 days: <b>${rainIn(30)}</b></p>` : ""}`
       : `<p class="sub">${esc(wx.fcErr || "Loading the forecast…")}</p>`;
     // Work
     const recs = recsFor(THIS_YEAR), crops = cropsIn(recs);
@@ -488,7 +500,7 @@ const pages = {
     const profit = fp.map(c => `<p>${esc(c.label)} breaks even at <b>${c.price > 0 ? num(c.cost / c.price, 1) : "–"} bu/ac</b><br><span class="note">${usd(c.cost)}/ac in costs at ${usd(c.price, 2)}/bu, from your Inputs page</span></p>`).join("");
     return `<div class="phead"><div><h1>Home</h1><span class="sub">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</span></div></div>
       ${alertsHtml()}<div class="homegrid">
-      ${card("weather", D.loc ? `Weather, ${esc(D.loc.name)}` : "Weather", weather, "Open weather", "wide")}
+      ${card("weather", D.loc ? `Weather, ${esc(D.loc.name)}` : "Weather", weather, "Open weather", "wide" + sky.cls, sky.attr)}
       ${card("work", `${THIS_YEAR} work progress`, work, "Open work progress")}
       ${card("irrigation", "Irrigation", irr, wet.length ? "Open irrigation" : "Log water")}
       ${card("bins", "Bin storage", bins, "Open bins")}
@@ -622,7 +634,7 @@ const pages = {
     const units = R ? sum(R.filter(d => d.date >= from && (!frost || d.date < frost)), gdu) : 0;
     return `<div class="phead"><div><h1>Weather</h1><span class="sub">${esc(D.loc.name)}</span></div><div class="btns"><button data-act="loc">Change location</button></div></div>
       ${alertsHtml()}${wx.fc && !wx.fc.alertsOk ? `<div class="msg" style="margin:0 0 14px">Storm alerts couldn't be checked. See weather.gov for current warnings.</div>` : ""}
-      <div class="card"><h2>Forecast</h2>${wx.fc ? `<div class="days">${dayCards()}</div>` : `<p class="sub">${esc(wx.fcErr || "Loading the forecast…")}</p>`}<p class="note" style="margin:8px 0 0">National Weather Service</p></div>
+      <div class="card${skyBox().cls}"${skyBox().attr}><h2>Forecast</h2>${wx.fc ? `${nowHtml()}<div class="days">${dayCards()}</div>` : `<p class="sub">${esc(wx.fcErr || "Loading the forecast…")}</p>`}<p class="note" style="margin:8px 0 0">National Weather Service</p></div>
       <div class="card"><h2>Rain and heat</h2>${R?.length ? `<div class="kpis">${kpi("Last 7 days", rainIn(7))}${kpi("Last 30 days", rainIn(30))}${kpi("Since " + shortDate(rainStart()), rainIn(R.length))}${R.at(-1).date >= from ? kpi(`GDUs since ${shortDate(from)}`, num(units)) : ""}</div>
         <h3>Daily precipitation, last 30 days (inches)</h3>${columns(last30.map((d, i) => ({ value: d.rain, label: i % 7 === 1 ? shortDate(d.date) : "", tip: `${shortDate(d.date)}: ${d.rain == null ? "no data" : num(d.rain, 2) + " in"}`, top: d.rain && d.rain === Math.max(...last30.map(x => x.rain || 0)) ? num(d.rain, 2) : "" })), "Daily precipitation for the last 30 days")}
         <p class="note" style="margin:10px 0 0">Estimated for your location from nearby stations and radar (PRISM), through ${shortDate(R.at(-1).date)}. Your own gauge may differ.${R.at(-1).date >= from ? ` Growing degree units use the 86/50 corn method, counted from ${corn ? "your first corn planting" : "May 1"}${frost ? ` to the first 28° freeze on ${shortDate(frost)}` : ""}.` : ""}</p>`
@@ -1044,6 +1056,7 @@ function render() {
   const t = tab();
   page.hidden = !t;
   if (t) page.innerHTML = (saveFailed ? `<div class="msg" style="margin:0 0 14px">This browser isn't saving your changes. It may be in private mode or out of space.</div>` : "") + pages[t]();
+  Sky.mount(page);
   $("ftip").style.display = "none";
 }
 function go() {
