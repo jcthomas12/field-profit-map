@@ -433,6 +433,55 @@ Object.assign(routes, {
   },
 });
 
+// ---------- documents kept with the farm's data, such as insurance reports ----------
+const FILE_LIMIT = 25e6, FILES_LIMIT = 300e6; // bytes for one file, and for all of them (Render's free database holds 1 GB)
+let filesTable = null;
+async function filesDb(sql, params) {
+  await db("SELECT 1"); // opens the connection
+  filesTable ||= pool.query(`CREATE TABLE IF NOT EXISTS farm_files (id text PRIMARY KEY, tab text NOT NULL, name text NOT NULL, type text NOT NULL,
+    size integer NOT NULL, data bytea NOT NULL, added_at timestamptz NOT NULL DEFAULT now())`).catch(e => { filesTable = null; throw e; });
+  await filesTable;
+  return pool.query(sql, params);
+}
+// Goes by what the file holds, not by its name.
+const fileType = b => b.subarray(0, 5).toString("latin1") === "%PDF-" ? "application/pdf" : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg"
+  : b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? "image/png" : "";
+
+Object.assign(routes, {
+  "GET /api/farm/files": async (req, res, s, url) => {
+    if (!farmUser(req)) return send(res, 401, "Not signed in", "text/plain");
+    const rows = (await filesDb("SELECT id, name, size, added_at FROM farm_files WHERE tab = $1 ORDER BY added_at DESC", [url.searchParams.get("tab") || ""])).rows;
+    send(res, 200, rows.map(r => ({ id: r.id, name: r.name, size: r.size, added: r.added_at })));
+  },
+  "POST /api/farm/files": async (req, res, s, url) => {
+    if (!farmUser(req)) return send(res, 401, "Not signed in", "text/plain");
+    const parts = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size <= FILE_LIMIT) parts.push(c); }
+    if (size > FILE_LIMIT) return send(res, 413, "That file is over 25 MB.", "text/plain");
+    const data = Buffer.concat(parts), type = fileType(data);
+    if (!type) return send(res, 400, "Choose a PDF, or a JPG or PNG photo.", "text/plain");
+    const name = (url.searchParams.get("name") || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 150) || "Document";
+    const used = +(await filesDb("SELECT coalesce(sum(size), 0) AS used FROM farm_files")).rows[0].used;
+    if (used + size > FILES_LIMIT) return send(res, 413, "There's no room left for documents. Delete one first.", "text/plain");
+    const id = crypto.randomBytes(12).toString("hex");
+    await filesDb("INSERT INTO farm_files (id, tab, name, type, size, data) VALUES ($1, $2, $3, $4, $5, $6)", [id, (url.searchParams.get("tab") || "").slice(0, 30), name, type, size, data]);
+    send(res, 200, { id });
+  },
+  "GET /api/farm/files/:id": async (req, res, s, url, id) => {
+    if (!farmUser(req)) return send(res, 401, "Sign in to sync on the Home page first.", "text/plain");
+    const f = (await filesDb("SELECT name, type, data FROM farm_files WHERE id = $1", [id])).rows[0];
+    if (!f) return send(res, 404, "That document isn't here anymore.", "text/plain");
+    res.writeHead(200, { "Content-Type": f.type, "Content-Length": f.data.length, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(f.name).replace(/['()*]/g, c => "%" + c.charCodeAt(0).toString(16))}` });
+    res.end(f.data);
+  },
+  "DELETE /api/farm/files/:id": async (req, res, s, url, id) => {
+    if (!farmUser(req)) return send(res, 401, "Not signed in", "text/plain");
+    await filesDb("DELETE FROM farm_files WHERE id = $1", [id]);
+    send(res, 200, { ok: true });
+  },
+});
+
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml" };
 
 http.createServer(async (req, res) => {

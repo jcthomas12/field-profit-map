@@ -175,7 +175,11 @@ const sync = FarmSync({
   },
   // Records being edited or filled in from John Deere mustn't be swapped out underneath.
   busy: () => dlg.open || !!view.syncing,
-  onStatus: () => { if (tab() === "home" && !dlg.open) render(); },
+  onStatus: () => {
+    if (tab() === "home" && !dlg.open) render();
+    if (!sync.state.signedIn) docs.list = null;
+    if (tab() === "insurance") { if (sync.state.signedIn && !docs.list) loadDocs(); else showDocs(); }
+  },
 });
 function syncCard() {
   const backup = `<div class="btns"><button data-act="backup">Save backup</button><button data-act="restore">Restore backup</button></div>`, s = sync.state;
@@ -606,6 +610,7 @@ const pages = {
       }).join("")}</tbody></table></div>
       <p class="note" style="margin:10px 0 0">Estimates only; your agent's figures decide any claim. Prevented planting, replanting, quality adjustments and added coverage such as SCO or ECO aren't included.${pols.some(p => coverage(p).yldSrc === "records") ? " * Whole-farm average from your harvest records, not this unit's own yield." : ""}${pols.some(p => coverage(p).loss != null && !coverage(p).priced) ? " † Uses the projected price until you enter the harvest price." : ""}</p></div>`
       : `<div class="card">${empty("No coverage entered", "Copy the numbers from your schedule of insurance: acres, approved yield (APH), coverage level and price. You'll see your guarantee and the yield where it starts to pay.", `<button class="pri" data-act="addpol">Add coverage</button>`)}</div>`}
+      ${docsCard()}
       <div class="card"><div class="phead" style="margin:0"><h2 style="margin:0">Dates to remember</h2><button data-act="adddate">Add date</button></div><ul class="dates">${upcoming().map(d => dateItem(d, true)).join("")}</ul><p class="note" style="margin:8px 0 0">These start as the usual dates for spring-planted corn and soybeans. Yours can differ by county and crop, so check them with your agent. Tap one to change it.</p></div>`;
   },
 
@@ -946,6 +951,48 @@ function restore(text) {
   });
 }
 
+// ---------- documents, kept on the server so every signed-in device can open them ----------
+const docs = { list: null, busy: "", error: "" };
+async function docCall(path, opts) {
+  let r;
+  try { r = await fetch("api/farm/files" + path, opts); } catch (e) { throw new Error("Can't reach the server."); }
+  if (!r.ok) throw new Error((await r.text()) || "Can't reach the server.");
+  return r.json();
+}
+const showDocs = () => { if (tab() === "insurance" && !dlg.open) render(); };
+async function loadDocs() {
+  if (!sync.state.signedIn) return;
+  try { docs.list = await docCall("?tab=insurance"); docs.error = ""; } catch (e) { docs.error = e.message; }
+  showDocs();
+}
+function addDoc() {
+  const i = document.createElement("input"); i.type = "file"; i.accept = ".pdf,application/pdf,image/jpeg,image/png";
+  i.onchange = async () => {
+    const f = i.files[0];
+    if (!f) return;
+    if (f.size > 25e6) { docs.error = "That file is over 25 MB."; return showDocs(); }
+    docs.busy = f.name; docs.error = ""; showDocs();
+    let failed = "";
+    try { await docCall(`?tab=insurance&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f }); } catch (e) { failed = e.message; }
+    docs.busy = ""; await loadDocs();
+    if (failed) { docs.error = failed; showDocs(); }
+  };
+  i.click();
+}
+function removeDoc(d) {
+  form({
+    title: "Delete this document?", intro: `${esc(d.name)} will be removed from every device. This can't be undone.`, submit: "Delete", fields: [],
+    onSave: () => { docCall("/" + d.id, { method: "DELETE" }).then(() => { dlg.close(); loadDocs(); }, e => { const box = dlg.querySelector(".err"); if (box) box.textContent = e.message; }); return "Deleting…"; },
+  });
+}
+function docsCard() {
+  const s = sync.state, list = docs.list || [];
+  const body = !s.signedIn ? `<p class="note" style="margin:0">${s.ready ? "Sign in to sync on the Home page to keep policies and reports here." : "Documents need syncing turned on, so they can be kept on the server."}</p>`
+    : (docs.busy ? `<p class="note" style="margin:0 0 8px">Saving ${esc(docs.busy)}…</p>` : "") + (list.length ? `<ul class="dates">${list.map(d => `<li><span class="doc"><a href="api/farm/files/${esc(d.id)}" target="_blank" rel="noopener">${esc(d.name)}</a><br><span class="note">Added ${new Date(d.added).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}, ${d.size >= 1e6 ? num(d.size / 1e6, 1) + " MB" : num(Math.max(1, d.size / 1e3)) + " KB"}</span></span><button data-act="deldoc" data-id="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">Delete</button></li>`).join("")}</ul>`
+      : docs.busy ? "" : `<p class="note" style="margin:0">${docs.list ? "Keep your policy, production reports and schedules here. PDFs and photos, up to 25 MB each." : docs.error ? "" : "Loading…"}</p>`);
+  return `<div class="card"><div class="phead" style="margin:0 0 8px"><h2 style="margin:0">Documents</h2>${s.signedIn ? `<button data-act="adddoc"${docs.busy ? " disabled" : ""}>Add document</button>` : ""}</div>${docs.error ? `<p class="bad" role="alert" style="margin:0 0 8px">${esc(docs.error)}</p>` : ""}${body}</div>`;
+}
+
 // ---------- actions ----------
 const byId = (list, id) => list.find(x => x.id === id);
 const actions = {
@@ -969,6 +1016,7 @@ const actions = {
   logsvc: el => svcForm(byId(D.gear, el.dataset.id)), edsvc: el => { const s = byId(D.svc, el.dataset.id); svcForm(byId(D.gear, s.gearId), s); },
   addbin: () => binForm(null), bin: el => binForm(findBin(el.dataset.id)),
   fill: el => moveForm(findBin(el.dataset.id), "fill"), haul: el => moveForm(findBin(el.dataset.id), "haul"), measure: el => moveForm(findBin(el.dataset.id), "measure"),
+  adddoc: addDoc, deldoc: el => removeDoc(byId(docs.list, el.dataset.id)),
   addpol: () => polForm(null), pol: el => polForm(byId(D.pols, el.dataset.id)),
   adddate: () => dateForm(null), date: el => dateForm(byId(D.dates, el.dataset.id)),
   import: () => pick(".csv,text/csv", importCsv), export: exportCsv,
@@ -1008,6 +1056,7 @@ function go() {
   if (dlg.open) dlg.close();
   render(); scrollTo(0, 0);
   if (["home", "weather", "irrigation"].includes(t)) loadWeather();
+  if (t === "insurance") loadDocs();
 }
 addEventListener("hashchange", go);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && ["home", "weather", "irrigation"].includes(tab())) loadWeather(); });
