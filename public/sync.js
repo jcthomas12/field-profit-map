@@ -4,6 +4,7 @@
 // server refuses and this device merges again, so changes made on two devices (or offline) aren't lost.
 "use strict";
 (root => {
+const names = root.FieldNames || require("./names.js");
 const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const isList = v => Array.isArray(v) && v.every(x => isObj(x) && x.id != null);
 const text = v => JSON.stringify(v, (k, x) => isObj(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
@@ -34,11 +35,22 @@ function merge(base, mine, theirs) {
 // Two devices that each pulled the same John Deere fields gave them different ids. Fold those together,
 // always keeping the lower id so that every device ends up with the same answer.
 function tidy(data) {
+  // Fields combined on one device while another device still had them, or added something to them.
+  for (const f of [...data.farm.fields].sort((a, b) => a.id < b.id ? -1 : 1)) {
+    if (!data.farm.fields.includes(f)) continue;
+    for (let i = 0; i < (f.was?.length || 0); i++) {
+      const id = f.was[i], used = l => l?.some(x => x.fieldId === id);
+      if (data.farm.fields.some(x => x.id === id) || used(data.farm.recs) || used(data.farm.ops) || used(data.farm.plans) || used(data.farm.soil)) names.combine(data.farm, id, f.id);
+    }
+  }
   const farm = data.farm, moved = new Map(), fields = new Map();
   for (const f of [...farm.fields].sort((a, b) => a.id < b.id ? -1 : 1)) {
     const key = f.jd ? "jd:" + f.jd : "name:" + f.name.trim().toLowerCase(), first = fields.get(key);
     if (!first) { fields.set(key, f); continue; }
     moved.set(f.id, first.id);
+    if (f.nameSet && !first.nameSet) { const old = first.name; first.name = f.name; first.nameSet = true; names.known(first, [old]); }
+    if (f.legal && !first.legal) first.legal = f.legal;
+    if (f.aka) names.known(first, f.aka);
     if (f.farmer && (!first.farmer || (f.farmerSet && !first.farmerSet))) { first.farmer = f.farmer; first.farmerSet = f.farmerSet; }
   }
   if (moved.size) farm.fields = farm.fields.filter(f => !moved.has(f.id));
