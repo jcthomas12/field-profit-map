@@ -47,6 +47,7 @@ function tidy(data) {
     farm.ops = farm.ops.map(o => moved.has(o.fieldId) ? { ...o, fieldId: moved.get(o.fieldId) } : o)
       .filter(o => { const k = [o.fieldId, o.year, o.kind, o.what].join("_"); if (seen.has(k)) return false; seen.add(k); o.id = k; return true; });
   }
+  if (moved.size && farm.soil) farm.soil = farm.soil.map(t => moved.has(t.fieldId) ? { ...t, fieldId: moved.get(t.fieldId) } : t);
   if (moved.size && farm.plans) {
     const has = new Set();
     farm.plans = farm.plans.map(p => moved.has(p.fieldId) ? { ...p, fieldId: moved.get(p.fieldId) } : p)

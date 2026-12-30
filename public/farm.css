@@ -130,3 +130,10 @@ body{background:var(--navy)}
 .chemsort{display:flex;align-items:center;gap:8px;margin:4px 0 8px}.chemsort label{margin:0}.chemsort select{width:auto}
 .chemgrp th{color:var(--ink);font-weight:800;padding-top:16px}.cropsel{min-width:130px;text-align:left}.cropsel summary{cursor:pointer;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);white-space:normal;font-size:15px}.cropsel label{display:flex;align-items:center;gap:8px;min-height:36px;margin:0;color:var(--ink);font-size:15px}
 .nuts{border-top:1px solid var(--line);margin-top:8px;padding-bottom:6px}.nuts h3{margin:12px 0 2px}.lbgal{margin:4px 0 0;font-size:12px}.lbgal[hidden]{display:none}.pass>.note:empty{display:none}
+/* History tabs. */
+.histnav{flex-wrap:wrap;margin:0 0 14px}.histnav button{background:var(--card)}.histnav [aria-current=page]{background:var(--gold);color:#22201b;border-color:transparent}.soilnote{white-space:normal;max-width:220px}
+@media(max-width:560px){.histnav{gap:4px}.histnav button{padding:8px 9px;font-size:14px}}
+.trends{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px 24px}.trends figure{margin:0}.trends svg{display:block;width:100%;height:auto;overflow:visible}
+.trends polyline{fill:none;stroke:var(--bar);stroke-width:2}.trends .dot{fill:var(--bar);stroke:var(--card);stroke-width:2}.trends .base{stroke:var(--line)}.trends text{font-size:12.5px;text-anchor:middle;fill:currentColor}.trends .yr{fill:var(--mute)}
+@media(max-width:560px){.cols-chart>div{font-size:10.5px}}
+.msgcard p{margin:0}

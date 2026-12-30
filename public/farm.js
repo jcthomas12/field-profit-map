@@ -20,7 +20,7 @@ const THIS_YEAR = new Date().getFullYear();
 // ---------- saved data ----------
 const KEY = "farm-dash";
 const blank = () => ({
-  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [], gear: [], svc: [], plans: [],
+  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [], gear: [], svc: [], plans: [], soil: [],
   pivots: [{ id: "sidehill", name: "Sidehill Pivot", acres: null, crop: "" }, { id: "creek", name: "Creek Pivot", acres: null, crop: "" }],
   // Usual dates for spring-planted corn and soybeans; editable, since they vary by county and crop.
   dates: [
@@ -177,8 +177,8 @@ const sync = FarmSync({
   busy: () => dlg.open || !!view.syncing,
   onStatus: () => {
     if (tab() === "home" && !dlg.open) render();
-    if (!sync.state.signedIn) docs.list = null;
-    if (tab() === "insurance") { if (sync.state.signedIn && !docs.list) loadDocs(); else showDocs(); }
+    if (!sync.state.signedIn) for (const k in docs) docs[k].list = null;
+    if (docsTab()) { if (sync.state.signedIn && !docs[docsTab()].list) loadDocs(docsTab()); else showDocs(); }
   },
 });
 function syncCard() {
@@ -508,7 +508,7 @@ const pages = {
       ${card("bins", "Bin storage", bins, "Open bins")}
       ${card("service", "Equipment service", service, D.gear.length ? "Open service" : "Add equipment")}
       ${card("insurance", "Crop insurance", ins, pols.length ? "Open insurance" : "Add coverage")}
-      ${card("history", "Production history", hist, "Open history")}
+      ${card("history", "Past yields", hist, "Open history")}
       ${card("map", "Field profit", profit, "Open profit map")}
       </div>
       <div class="card foot">${syncCard()}</div>`;
@@ -624,7 +624,7 @@ const pages = {
       }).join("")}</tbody></table></div>
       <p class="note" style="margin:10px 0 0">Estimates only; your agent's figures decide any claim. Prevented planting, replanting, quality adjustments and added coverage such as SCO or ECO aren't included.${pols.some(p => coverage(p).yldSrc === "records") ? " * Whole-farm average from your harvest records, not this unit's own yield." : ""}${pols.some(p => coverage(p).loss != null && !coverage(p).priced) ? " † Uses the projected price until you enter the harvest price." : ""}</p></div>`
       : `<div class="card">${empty("No coverage entered", "Copy the numbers from your schedule of insurance: acres, approved yield (APH), coverage level and price. You'll see your guarantee and the yield where it starts to pay.", `<button class="pri" data-act="addpol">Add coverage</button>`)}</div>`}
-      ${docsCard()}
+      ${docsCard("insurance", "Documents", "Keep your policy, production reports and schedules here. PDFs and photos, up to 25 MB each.")}
       <div class="card"><div class="phead" style="margin:0"><h2 style="margin:0">Dates to remember</h2><button data-act="adddate">Add date</button></div><ul class="dates">${upcoming().map(d => dateItem(d, true)).join("")}</ul><p class="note" style="margin:8px 0 0">These start as the usual dates for spring-planted corn and soybeans. Yours can differ by county and crop, so check them with your agent. Tap one to change it.</p></div>`;
   },
 
@@ -643,12 +643,14 @@ const pages = {
         : `<p class="sub">${esc(wx.rainErr || (R ? "No rainfall records yet this season." : "Loading rainfall…"))}</p>`}</div>`;
   },
 
-  history() {
+  history: () => history(),
+  // Past yields, the first of the History tabs (the others are in history.js).
+  yields(nav) {
     const got = D.recs.filter(r => yieldOf(r) != null), crops = cropsIn(got);
     const crop = crops.includes(view.crop) ? view.crop : crops[0], recs = got.filter(r => r.crop === crop);
     const years = [...new Set(recs.map(r => r.year))].sort((a, b) => a - b).slice(-10), shown = recs.filter(r => years.includes(r.year));
     const fields = [...new Set(shown.map(r => r.fieldId))].map(id => ({ id, name: fieldName({ fieldId: id }), recs: shown.filter(r => r.fieldId === id) })).sort((a, b) => a.name.localeCompare(b.name));
-    return `<div class="phead"><h1>Production history</h1><div class="btns">${crops.length > 1 ? `<select data-act="crop" aria-label="Crop">${crops.map(c => `<option${c === crop ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}<button data-act="addhist">Add a harvest</button><button data-act="import">Import CSV</button>${got.length ? `<button data-act="export">Export CSV</button>` : ""}</div></div>
+    return `<div class="phead"><h1>History</h1><div class="btns">${crops.length > 1 ? `<select data-act="crop" aria-label="Crop">${crops.map(c => `<option${c === crop ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}<button data-act="addhist">Add a harvest</button><button data-act="import">Import CSV</button>${got.length ? `<button data-act="export">Export CSV</button>` : ""}</div></div>${nav}
       ${deereBox(true)}${view.importMsg ? `<div class="msg" style="margin:0 0 14px">${esc(view.importMsg)}</div>` : ""}
       ${crop ? `<div class="kpis">${kpi(`${years.at(-1)} average`, num(avgYield(shown.filter(r => r.year === years.at(-1))), 1) + " bu/ac")}${years.length > 1 ? kpi(`${years.length}-year average`, num(avgYield(shown), 1) + " bu/ac") : ""}${kpi(`${years.at(-1)} production`, num(sum(shown.filter(r => r.year === years.at(-1)), r => r.bu)) + " bu")}</div>
       <div class="card"><h2>${esc(crop)} yield by year (bu/ac)</h2>${columns(years.map(y => { const l = shown.filter(r => r.year === y), a = avgYield(l); return { value: a, label: y, top: num(a, 0), tip: `${y}: ${num(a, 1)} bu/ac on ${num(sum(l, yieldAc))} acres, ${num(sum(l, r => r.bu))} bu` }; }), `${crop} yield by year`)}</div>
@@ -721,7 +723,7 @@ function deleteForm(picked = []) {
     title: picked.length === 1 ? `Delete ${byId(D.fields, picked[0]).name}?` : "Delete fields", submit: "Delete",
     fields: [
       { k: "list", type: "html", html: `<div class="picks"${picked.length === 1 ? " hidden" : ""}>${here.map(f => `<label><input type="checkbox" name="pick" value="${esc(f.id)}"${picked.includes(f.id) ? " checked" : ""}> ${esc(f.name)}${f.acres ? ` <span class="note">${num(f.acres, 1)} ac</span>` : ""}</label>`).join("")}</div>` },
-      { k: "how", label: "Delete from", type: "select", full: true, value: "later", options: [["later", `${y} and later, keep earlier years`], ["year", `${y} only`], ["all", "Every year, including yield history"]], hint: "This also deletes the crop, tillage, spraying and input cost entries for those years. A John Deere update won't bring them back. To get a field back, add it again under the same name." },
+      { k: "how", label: "Delete from", type: "select", full: true, value: "later", options: [["later", `${y} and later, keep earlier years`], ["year", `${y} only`], ["all", "Every year, including yields and soil tests"]], hint: "This also deletes the crop, tillage, spraying and input cost entries for those years. A John Deere update won't bring them back. To get a field back, add it again under the same name." },
     ],
     onSave: (v, el) => {
       const ids = [...el.querySelectorAll("[name=pick]:checked")].map(i => i.value);
@@ -734,6 +736,7 @@ function deleteForm(picked = []) {
         else if (v.how === "later") f.skipFrom = Math.min(y, f.skipFrom || y);
         else if (f.jd) f.gone = true;
         else D.fields = D.fields.filter(x => x !== f);
+        if (v.how === "all") D.soil = D.soil.filter(t => t.fieldId !== id);
       }
     },
   });
@@ -966,45 +969,50 @@ function restore(text) {
 }
 
 // ---------- documents, kept on the server so every signed-in device can open them ----------
-const docs = { list: null, busy: "", error: "" };
+// Lists by where they're shown: with Insurance, or with soil tests on the History tab.
+const docs = { insurance: { list: null, busy: "", error: "" }, soil: { list: null, busy: "", error: "" } };
+const docsTab = () => ({ insurance: "insurance", history: "soil" })[tab()];
 async function docCall(path, opts) {
   let r;
   try { r = await fetch("api/farm/files" + path, opts); } catch (e) { throw new Error("Can't reach the server."); }
   if (!r.ok) throw new Error((await r.text()) || "Can't reach the server.");
   return r.json();
 }
-const showDocs = () => { if (tab() === "insurance" && !dlg.open) render(); };
-async function loadDocs() {
+const showDocs = () => { if (docsTab() && !dlg.open) render(); };
+const sendDoc = (t, name, body) => docCall(`?tab=${t}&name=${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body });
+async function loadDocs(t) {
+  const box = docs[t];
   if (!sync.state.signedIn) return;
-  try { docs.list = await docCall("?tab=insurance"); docs.error = ""; } catch (e) { docs.error = e.message; }
+  try { box.list = await docCall("?tab=" + t); box.error = ""; } catch (e) { box.error = e.message; }
   showDocs();
 }
-function addDoc() {
+function addDoc(t) {
+  const box = docs[t];
   const i = document.createElement("input"); i.type = "file"; i.accept = ".pdf,application/pdf,image/jpeg,image/png";
   i.onchange = async () => {
     const f = i.files[0];
     if (!f) return;
-    if (f.size > 25e6) { docs.error = "That file is over 25 MB."; return showDocs(); }
-    docs.busy = f.name; docs.error = ""; showDocs();
+    if (f.size > 25e6) { box.error = "That file is over 25 MB."; return showDocs(); }
+    box.busy = f.name; box.error = ""; showDocs();
     let failed = "";
-    try { await docCall(`?tab=insurance&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f }); } catch (e) { failed = e.message; }
-    docs.busy = ""; await loadDocs();
-    if (failed) { docs.error = failed; showDocs(); }
+    try { await sendDoc(t, f.name, f); } catch (e) { failed = e.message; }
+    box.busy = ""; await loadDocs(t);
+    if (failed) { box.error = failed; showDocs(); }
   };
   i.click();
 }
-function removeDoc(d) {
+function removeDoc(t, d) {
   form({
     title: "Delete this document?", intro: `${esc(d.name)} will be removed from every device. This can't be undone.`, submit: "Delete", fields: [],
-    onSave: () => { docCall("/" + d.id, { method: "DELETE" }).then(() => { dlg.close(); loadDocs(); }, e => { const box = dlg.querySelector(".err"); if (box) box.textContent = e.message; }); return "Deleting…"; },
+    onSave: () => { docCall("/" + d.id, { method: "DELETE" }).then(() => { dlg.close(); loadDocs(t); }, e => { const box = dlg.querySelector(".err"); if (box) box.textContent = e.message; }); return "Deleting…"; },
   });
 }
-function docsCard() {
-  const s = sync.state, list = docs.list || [];
-  const body = !s.signedIn ? `<p class="note" style="margin:0">${s.ready ? "Sign in to sync on the Home page to keep policies and reports here." : "Documents need syncing turned on, so they can be kept on the server."}</p>`
-    : (docs.busy ? `<p class="note" style="margin:0 0 8px">Saving ${esc(docs.busy)}…</p>` : "") + (list.length ? `<ul class="dates">${list.map(d => `<li><span class="doc"><a href="api/farm/files/${esc(d.id)}" target="_blank" rel="noopener">${esc(d.name)}</a><br><span class="note">Added ${new Date(d.added).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}, ${d.size >= 1e6 ? num(d.size / 1e6, 1) + " MB" : num(Math.max(1, d.size / 1e3)) + " KB"}</span></span><button data-act="deldoc" data-id="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">Delete</button></li>`).join("")}</ul>`
-      : docs.busy ? "" : `<p class="note" style="margin:0">${docs.list ? "Keep your policy, production reports and schedules here. PDFs and photos, up to 25 MB each." : docs.error ? "" : "Loading…"}</p>`);
-  return `<div class="card"><div class="phead" style="margin:0 0 8px"><h2 style="margin:0">Documents</h2>${s.signedIn ? `<button data-act="adddoc"${docs.busy ? " disabled" : ""}>Add document</button>` : ""}</div>${docs.error ? `<p class="bad" role="alert" style="margin:0 0 8px">${esc(docs.error)}</p>` : ""}${body}</div>`;
+function docsCard(t, title, about) {
+  const s = sync.state, box = docs[t], list = box.list || [];
+  const body = !s.signedIn ? `<p class="note" style="margin:0">${s.ready ? "Sign in to sync on the Home page to keep documents here." : "Documents need syncing turned on, so they can be kept on the server."}</p>`
+    : (box.busy ? `<p class="note" style="margin:0 0 8px">Saving ${esc(box.busy)}…</p>` : "") + (list.length ? `<ul class="dates">${list.map(d => `<li><span class="doc"><a href="api/farm/files/${esc(d.id)}" target="_blank" rel="noopener">${esc(d.name)}</a><br><span class="note">Added ${new Date(d.added).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}, ${d.size >= 1e6 ? num(d.size / 1e6, 1) + " MB" : num(Math.max(1, d.size / 1e3)) + " KB"}</span></span><button data-act="deldoc" data-tab="${t}" data-id="${esc(d.id)}" aria-label="Delete ${esc(d.name)}">Delete</button></li>`).join("")}</ul>`
+      : box.busy ? "" : `<p class="note" style="margin:0">${box.list ? esc(about) : box.error ? "" : "Loading…"}</p>`);
+  return `<div class="card"><div class="phead" style="margin:0 0 8px"><h2 style="margin:0">${title}</h2>${s.signedIn ? `<button data-act="adddoc" data-tab="${t}"${box.busy ? " disabled" : ""}>Add document</button>` : ""}</div>${box.error ? `<p class="bad" role="alert" style="margin:0 0 8px">${esc(box.error)}</p>` : ""}${body}</div>`;
 }
 
 // ---------- actions ----------
@@ -1030,7 +1038,7 @@ const actions = {
   logsvc: el => svcForm(byId(D.gear, el.dataset.id)), edsvc: el => { const s = byId(D.svc, el.dataset.id); svcForm(byId(D.gear, s.gearId), s); },
   addbin: () => binForm(null), bin: el => binForm(findBin(el.dataset.id)),
   fill: el => moveForm(findBin(el.dataset.id), "fill"), haul: el => moveForm(findBin(el.dataset.id), "haul"), measure: el => moveForm(findBin(el.dataset.id), "measure"),
-  adddoc: addDoc, deldoc: el => removeDoc(byId(docs.list, el.dataset.id)),
+  adddoc: el => addDoc(el.dataset.tab), deldoc: el => removeDoc(el.dataset.tab, byId(docs[el.dataset.tab].list, el.dataset.id)),
   addpol: () => polForm(null), pol: el => polForm(byId(D.pols, el.dataset.id)),
   adddate: () => dateForm(null), date: el => dateForm(byId(D.dates, el.dataset.id)),
   import: () => pick(".csv,text/csv", importCsv), export: exportCsv,
@@ -1051,6 +1059,9 @@ page.addEventListener("change", e => {
   if (el.dataset.act === "year") view.year = +el.value; else if (el.dataset.act === "crop") view.crop = el.value; else if (el.dataset.act === "sort") { view.sort = el.value; try { localStorage.setItem("farm-sort", el.value); } catch (e) { /* lasts until the page closes */ } } else if (el.dataset.act === "org") { D.org = el.value; save(); } else return;
   render();
 });
+
+const { yields } = pages; delete pages.yields;
+const history = HistoryTabs({ esc, num, kpi, empty, columns, uid, form, page, fieldNamed, getJSON, yields, pick, save, docs: docs.soil, sendDoc, loadDocs, docsCard, signedIn: () => sync.state.signedIn, data: () => D, showing: () => tab() === "history" && !dlg.open, render: () => render() });
 
 // ---------- Field profit: Fields and Total costs (fields.js) ----------
 Object.assign(pages, FieldCosts({ esc, num, usd, uid, kpi, empty, form, page, fieldsIn, fieldNamed, setFarmer, data: () => D, save, render: () => render() }));
@@ -1076,7 +1087,7 @@ function go() {
   if (dlg.open) dlg.close();
   render(); scrollTo(0, 0);
   if (["home", "weather", "irrigation"].includes(t)) loadWeather();
-  if (t === "insurance") loadDocs();
+  if (docsTab()) loadDocs(docsTab());
 }
 addEventListener("hashchange", go);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && ["home", "weather", "irrigation"].includes(tab())) loadWeather(); });
