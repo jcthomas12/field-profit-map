@@ -98,3 +98,4 @@ body{background:var(--navy)}
 .jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:0 12px;max-height:none}@media(max-width:460px){.jobs{grid-template-columns:1fr 1fr;padding:4px 10px}.jobs label{font-size:14px;gap:7px}}
 .wrapcell{white-space:normal!important;min-width:140px}.backlink{background:none;border:0;padding:6px 0;color:#fff;text-decoration:underline;font-size:15px}
 .kinds{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.kinds button{max-width:none}.kinds b{font-size:15px}
+.doc{min-width:0;overflow-wrap:anywhere}
