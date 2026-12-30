@@ -293,6 +293,19 @@ function point(url) {
   return { lat: +lat.toFixed(4), lon: +lon.toFixed(4) };
 }
 
+const { yearly } = require("./climate.js");
+// One entry per day for the location's grid cell; null where there's no reading.
+async function dailyRecords(p, start, end, wait = 20000) {
+  const j = await getJson("https://data.rcc-acis.org/GridData", {
+    signal: AbortSignal.timeout(wait), method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ loc: `${p.lon},${p.lat}`, grid: "21", sdate: start, edate: end, output: "json",
+      elems: [{ name: "pcpn", interval: "dly", units: "inch" }, { name: "maxt", interval: "dly", units: "degreeF" }, { name: "mint", interval: "dly", units: "degreeF" }] }),
+  });
+  if (j.error) throw new Error("ACIS: " + j.error);
+  const num = v => { const n = parseFloat(v); return isFinite(n) && n > -99 ? n : null; };
+  return j.data.map(d => ({ date: d[0], rain: num(d[1]), hi: num(d[2]), lo: num(d[3]) }));
+}
+
 Object.assign(routes, {
   "GET /api/zip/:zip": async (req, res, s, url, zip) => {
     if (!/^\d{5}$/.test(zip)) return send(res, 400, "Enter a 5-digit ZIP code.", "text/plain");
@@ -335,22 +348,31 @@ Object.assign(routes, {
     }
   },
 
+  // Rain and growing degree units by year, for the last 30 full years and this one.
+  "GET /api/climate": async (req, res, s, url) => {
+    const p = point(url); if (!p) return send(res, 400, "Bad request", "text/plain");
+    const end = new Date(Date.now() - 86400000).toISOString().slice(0, 10), last = +end.slice(0, 4);
+    try {
+      send(res, 200, await cached(`climate${p.lat},${p.lon},${end}`, 1440, async () => {
+        // Asked for in pieces at the same time, since 30 years in one go is slow. Each piece gets a second try,
+        // and pieces that arrive are kept, so trying again only asks for what's missing.
+        const piece = (a, b) => cached(`days${p.lat},${p.lon},${a},${b}`, 1440, () => dailyRecords(p, a, b, 30000).catch(() => dailyRecords(p, a, b, 30000)));
+        const from = [30, 24, 18, 12, 6, 0].map(n => last - n), parts = await Promise.all(from.map((y, i) => piece(`${y}-01-01`, i < from.length - 1 ? `${from[i + 1] - 1}-12-31` : end)));
+        return yearly(parts.flat());
+      }));
+    } catch (e) {
+      console.error("climate:", e.message);
+      send(res, 502, "Past weather records aren't available right now. Try again later.", "text/plain");
+    }
+  },
+
   // Daily rain (in) and high/low (F) for the location's grid cell, from `start` through yesterday.
   "GET /api/rain": async (req, res, s, url) => {
     const p = point(url), start = url.searchParams.get("start") || "";
     if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(start)) return send(res, 400, "Bad request", "text/plain");
     const end = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     try {
-      send(res, 200, await cached(`rain${p.lat},${p.lon},${start},${end}`, 180, async () => {
-        const j = await getJson("https://data.rcc-acis.org/GridData", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ loc: `${p.lon},${p.lat}`, grid: "21", sdate: start, edate: end, output: "json",
-            elems: [{ name: "pcpn", interval: "dly", units: "inch" }, { name: "maxt", interval: "dly", units: "degreeF" }, { name: "mint", interval: "dly", units: "degreeF" }] }),
-        });
-        if (j.error) throw new Error("ACIS: " + j.error);
-        const num = v => { const n = parseFloat(v); return isFinite(n) && n > -99 ? n : null; };
-        return j.data.map(d => ({ date: d[0], rain: num(d[1]), hi: num(d[2]), lo: num(d[3]) }));
-      }));
+      send(res, 200, await cached(`rain${p.lat},${p.lon},${start},${end}`, 180, () => dailyRecords(p, start, end)));
     } catch (e) {
       console.error("rain:", e.message);
       send(res, 502, "Rainfall records aren't available right now. Try again later.", "text/plain");
