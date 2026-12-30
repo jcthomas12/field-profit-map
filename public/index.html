@@ -155,7 +155,7 @@ const fmt=(v,d=1)=>v.toLocaleString(undefined,{maximumFractionDigits:d,minimumFr
 
 // ---------- state ----------
 const costList=a=>["Seed","Fertilizer","Chemicals","Fuel, repairs, machinery","Land rent","Crop insurance","Drying, hauling, other"].map((name,i)=>({name,perAc:a[i]}));
-const CROPS={corn:"Corn",soy:"Soybeans",wheat:"Wheat",canola:"Canola",oats:"Oats"};
+const CROPS={corn:"Corn",soy:"Soybeans",wheat:"Wheat",canola:"Canola"};
 // Under Other: eight crops to name and fill in, then the one set of costs used for any crop that isn't listed.
 const SLOTS=Array.from({length:8},(_,i)=>"x"+(i+1));
 const labelOf=k=>CROPS[k]||(k==="other"?"Any other crop":S.crops[k]?.name?.trim()||"Crop "+k.slice(1));
@@ -164,7 +164,7 @@ const DEF={cell:60,minpts:2,clean:true,tab:"corn",crops:{
  corn:{price:4.25,costs:costList([115,150,65,90,250,25,40])},
  soy:{price:10.50,costs:costList([65,45,50,70,250,18,15])},
  // These start blank, so nothing made up is counted as a cost.
- ...Object.fromEntries(["wheat","canola","oats"].map(k=>[k,{price:0,costs:costList([0,0,0,0,0,0,0])}])),
+ ...Object.fromEntries(["wheat","canola"].map(k=>[k,{price:0,costs:costList([0,0,0,0,0,0,0])}])),
  ...Object.fromEntries(SLOTS.map(k=>[k,{name:"",price:0,costs:costList([0,0,0,0,0,0,0])}])),
  other:{price:5.00,costs:costList([40,90,40,80,250,20,20])}}};
 let S;try{S=Object.assign(structuredClone(DEF),JSON.parse(localStorage.getItem("fpm-settings")||"{}"))}catch(e){S=structuredClone(DEF)}
@@ -181,7 +181,7 @@ try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
 const P=()=>S.crops[S.tab]||S.crops.corn;
 // Crops named under Other are looked for first, so "Dry beans" isn't taken for soybeans.
 const cropOf=name=>SLOTS.find(k=>{const n=S.crops[k].name.trim().replace(/s$/i,"");return n.length>1&&new RegExp("(^|[^a-z])"+rxEsc(n)+"(s|es)?($|[^a-z])","i").test(name)})
-  ||(/corn|maize/i.test(name)?"corn":/soy/i.test(name)||(/bean/i.test(name)&&!/(dry|edible|pinto|navy|black|kidney|faba|fava)[\s_-]*bean/i.test(name))?"soy":/wheat|durum/i.test(name)?"wheat":/canola|rapeseed/i.test(name)?"canola":/(^|[^a-z])oats?($|[^a-z])/i.test(name)?"oats":"other");
+  ||(/corn|maize/i.test(name)?"corn":/soy/i.test(name)||(/bean/i.test(name)&&!/(dry|edible|pinto|navy|black|kidney|faba|fava)[\s_-]*bean/i.test(name))?"soy":/wheat|durum/i.test(name)?"wheat":/canola|rapeseed/i.test(name)?"canola":"other");
 const save=()=>{try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}window.dispatchEvent(new Event("inputs-saved"))};
 let layers=[];   // {id,name,pts:[{lon,lat,p}],cols,role,col,cat,price,per,demo}
 let view="profit",result=null,lid=0;
