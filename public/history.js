@@ -1,11 +1,11 @@
 // The History tab: past yields (drawn by farm.js), soil tests, and yearly rainfall and GDUs.
 // Soil tests are farm data:
-//   soil: [{ id, fieldId, date, zone, lab, file, n, p, k, s, zn, cl, ph, om, salts, cec }]
-//   Numbers are as printed on the report; file is the id of the lab report kept with the farm's documents.
+//   soil: [{ id, fieldId, date, zone, lab, file, page, ...the numbers in NUMBERS below }]
+//   Numbers are as printed on the report; file is the id of the lab report kept with the farm's documents, and page is where in it.
 "use strict";
 function HistoryTabs(ctx) {
   const { esc, num, kpi, empty, columns, uid, page } = ctx, D = () => ctx.data(), byId = (l, id) => l.find(x => x.id === id);
-  const { MEASURES } = HistoryTabs;
+  const { MEASURES, NUMBERS } = HistoryTabs;
   const TABS = [["yields", "Past yields"], ["soil", "Soil tests"], ["rain", "Rainfall"], ["gdu", "GDUs"]];
   const view = { tab: "yields", field: "" }, thisYear = new Date().getFullYear();
   const longDate = s => new Date(s + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -26,16 +26,16 @@ function HistoryTabs(ctx) {
     const pick = fields.length > 1 ? `<select data-soil="field" aria-label="Field"><option value="">All fields</option>${fields.map(f => `<option value="${esc(f.id)}"${f.id === view.field ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>` : "";
     const shown = all.filter(t => !view.field || t.fieldId === view.field);
     return head(pick + load + add) + (msg ? `<div class="card msgcard">${msg}</div>` : "") + trends(shown) + fields.filter(f => !view.field || f.id === view.field).map(f => {
-      const tests = all.filter(t => t.fieldId === f.id).sort((a, b) => b.date.localeCompare(a.date) || (a.zone || "").localeCompare(b.zone || "")), cols = MEASURES.filter(([k]) => tests.some(t => t[k] != null));
-      return `<div class="card"><h2>${esc(f.name)}</h2><div class="tbl"><table><thead><tr><th>Sampled</th>${cols.map(([, n, u]) => `<th>${n}${u ? `<br><span class="note">${u}</span>` : ""}</th>`).join("")}</tr></thead><tbody>${tests.map(t => {
+      const tests = all.filter(t => t.fieldId === f.id).sort((a, b) => b.date.localeCompare(a.date) || (a.zone || "").localeCompare(b.zone || "")), cols = MEASURES.filter(([k, , , , more = []]) => more.some(([x]) => tests.some(t => t[x] != null)) || tests.some(t => t[k] != null)), extra = more => more.filter(([k]) => tests.some(t => t[k] != null)), val = v => v != null ? +v.toFixed(3) : "–";
+      return `<div class="card"><h2>${esc(f.name)}</h2><div class="tbl"><table><thead><tr><th>Sampled</th>${cols.map(([, n, u, d]) => `<th>${n}${u || d ? `<br><span class="note">${[u, d].filter(Boolean).join(", ")}</span>` : ""}</th>`).join("")}</tr></thead><tbody>${tests.map(t => {
         const more = [t.zone, t.lab, t.note].filter(Boolean).join(". "), report = (ctx.docs.list || []).find(d => d.id === t.file);
-        return `<tr><td><button class="link" data-soil="edit" data-id="${esc(t.id)}">${longDate(t.date)}</button>${more ? `<div class="note soilnote">${esc(more)}</div>` : ""}${report ? `<div class="note"><a href="api/farm/files/${esc(report.id)}" target="_blank" rel="noopener" aria-label="Open the lab report for ${longDate(t.date)}">Lab report</a></div>` : ""}</td>${cols.map(([k]) => `<td>${t[k] != null ? +t[k].toFixed(3) : "–"}</td>`).join("")}</tr>`;
+        return `<tr><td><button class="link" data-soil="edit" data-id="${esc(t.id)}">${longDate(t.date)}</button>${more ? `<div class="note soilnote">${esc(more)}</div>` : ""}${report ? `<div class="note"><a href="api/farm/files/${esc(report.id)}${t.page ? "#page=" + t.page : ""}" target="_blank" rel="noopener" aria-label="Open the lab report for ${longDate(t.date)}">Lab report</a></div>` : ""}</td>${cols.map(([k, , , , more = []]) => `<td>${val(t[k])}${extra(more).filter(([x]) => t[x] != null).map(([x, d]) => `<div class="note">${d}: ${val(t[x])}</div>`).join("")}</td>`).join("")}</tr>`;
       }).join("")}</tbody></table></div></div>`;
     }).join("") + `<p class="note">Tap a date to correct or delete a test.</p>` + reports;
   }
   // One small line per nutrient, by the year sampled. Several tests in a year are averaged, field by field first.
   function trends(tests) {
-    const lines = MEASURES.map(([k, name, unit]) => ({ name, unit, pts: soilTrend(tests, k) })).filter(l => l.pts.length > 1);
+    const lines = MEASURES.map(([k, n, unit, d]) => ({ name: d ? `${n} ${d}` : n, unit, pts: soilTrend(tests, k) })).filter(l => l.pts.length > 1);
     if (!lines.length) return `<div class="card"><h2>Year to year</h2><p class="note" style="margin:0">Trends show here once ${view.field ? "this field has" : "there are"} tests from two different years.</p></div>`;
     const many = new Set(tests.map(t => t.fieldId)).size > 1;
     return `<div class="card"><h2>Year to year${view.field ? "" : many ? ", average of all fields tested" : ""}</h2><div class="trends">${lines.map(trend).join("")}</div>${many ? `<p class="note" style="margin:10px 0 0">Different fields may be tested each year, which can move the average. Pick one field above to see its own trend.</p>` : ""}</div>`;
@@ -49,8 +49,8 @@ function HistoryTabs(ctx) {
       <line x1="0" x2="${W}" y1="${H - B + 2}" y2="${H - B + 2}" class="base"/><polyline points="${pts.map(p => `${x(p)},${y(p)}`).join(" ")}"/>
       ${pts.map((p, i) => `<g data-tip="${esc(`${p.year}: ${text(p.value)}${unit ? " " + unit : ""}${p.fields > 1 ? `, average of ${p.fields} fields` : ""}`)}"><circle cx="${x(p)}" cy="${y(p)}" r="14" fill="transparent"/><circle cx="${x(p)}" cy="${y(p)}" r="4.5" class="dot"/>${!close || end(i) ? `<text x="${x(p)}" y="${y(p) - 10}">${text(p.value)}</text><text x="${x(p)}" y="${H - 5}" class="yr">${p.year}</text>` : ""}</g>`).join("")}</svg></figure>`;
   }
-  // Loads a results file: { app: "farm-soil-tests", tests: [{ field, date, zone, lab, note, report, ...results }], reports: [{ name, data (base64) }] }.
-  // report names the PDF in reports that the test came from.
+  // Loads a results file: { app: "farm-soil-tests", tests: [{ field, date, zone, lab, note, report, page, ...results }], reports: [{ name, data (base64) }] }.
+  // report names the PDF in reports that the test came from, and page is where in it.
   function loadResults(text) {
     const say = (msg, bad = true) => { view.msg = msg; view.bad = bad; ctx.render(); };
     let b; try { b = JSON.parse(text); } catch (e) { /* handled below */ }
@@ -61,7 +61,7 @@ function HistoryTabs(ctx) {
     ctx.form({
       title: "Load these soil tests?", submit: "Load",
       intro: `${tests.length} soil test${tests.length === 1 ? "" : "s"}${reports.length ? ` and ${reports.length} lab report${reports.length === 1 ? "" : "s"}` : ""}. Check that each name on the report goes to the right field. A test already here for the same field, date and zone is replaced.${skipped ? ` ${skipped} without a field, date or result will be skipped.` : ""}`,
-      fields: names.map((n, i) => ({ k: "f" + i, label: esc(n), type: "select", value: mine.find(f => f.name.trim().toLowerCase() === n.toLowerCase())?.id || "", options: [["", `Add as a new field`], ...mine.map(f => [f.id, f.name])] })),
+      fields: names.map((n, i) => ({ k: "f" + i, label: esc(n), type: "select", value: mine.find(f => f.name.trim().toLowerCase() === n.toLowerCase())?.id || "", options: [["", `Add as a new field`], ...mine.map(f => [f.id, f.name])], hint: esc(tests.find(t => t.field === n)?.note) })),
       onSave: v => { setTimeout(() => put(tests, reports, Object.fromEntries(names.map((n, i) => [n.toLowerCase(), v["f" + i]])))); },
     });
   }
@@ -86,22 +86,22 @@ function HistoryTabs(ctx) {
   function soilForm(t) {
     const fields = D().fields.filter(f => !f.gone).map(f => f.name).sort((a, b) => a.localeCompare(b));
     ctx.form({
-      title: t ? "Soil test" : "Add a soil test", intro: "Fill in what's on the report and leave the rest blank. If nitrate is split by depth, enter the total.",
+      title: t ? "Soil test" : "Add a soil test", intro: "Fill in what's on the report and leave the rest blank.",
       fields: [
         { k: "name", label: "Field", required: true, list: fields, value: t ? nameOf(t) : byId(D().fields, view.field)?.name || "" },
         { k: "date", label: "Date sampled", type: "date", required: true, value: t?.date || "" },
         { k: "zone", label: "Zone (optional)", value: t?.zone }, { k: "lab", label: "Lab (optional)", value: t?.lab },
-        ...MEASURES.map(([k, n, u]) => ({ k, label: n + (u ? ` (${u})` : ""), type: "number", value: t?.[k] })),
+        ...NUMBERS.map(([k, n, u]) => ({ k, label: n + (u ? ` (${u})` : ""), type: "number", value: t?.[k] })),
         { k: "note", label: "Note (optional)", full: true, value: t?.note },
       ],
       onSave: v => {
         if (!v.name || !v.date) return "Enter the field and the date sampled.";
-        if (!MEASURES.some(([k]) => v[k] != null)) return "Enter at least one result.";
-        if (v.ph != null && v.ph > 14) return "Check the pH. It can't be over 14.";
+        if (!NUMBERS.some(([k]) => v[k] != null)) return "Enter at least one result.";
+        if (v.ph > 14 || v.ph2 > 14) return "Check the pH. It can't be over 14.";
         const f = D().fields.find(f => !f.gone && f.name.trim().toLowerCase() === v.name.toLowerCase()) || ctx.fieldNamed(v.name, null, +v.date.slice(0, 4));
         const { name, ...rest } = v, entry = Object.fromEntries(Object.entries(rest).filter(([, x]) => x != null && x !== ""));
         const saved = t && byId(D().soil, t.id);
-        if (saved) D().soil[D().soil.indexOf(saved)] = { id: t.id, fieldId: f.id, ...entry, ...(saved.file ? { file: saved.file } : {}) }; else D().soil.push({ id: uid(), fieldId: f.id, ...entry });
+        if (saved) D().soil[D().soil.indexOf(saved)] = { id: t.id, fieldId: f.id, ...entry, ...(saved.file ? { file: saved.file } : {}), ...(saved.page ? { page: saved.page } : {}) }; else D().soil.push({ id: uid(), fieldId: f.id, ...entry });
         if (view.field) view.field = f.id;
       },
       onDelete: t && (() => { ctx.data().soil = D().soil.filter(x => x.id !== t.id); }),
@@ -160,7 +160,15 @@ function HistoryTabs(ctx) {
   page.addEventListener("change", e => { if (e.target.dataset.soil === "field") { view.field = e.target.value; ctx.render(); } });
   return () => view.tab === "yields" ? ctx.yields(nav()) : { soil, rain, gdu }[view.tab]();
 }
-HistoryTabs.MEASURES = [["n", "Nitrate-N", "lb/ac"], ["p", "Phosphorus", "ppm"], ["k", "Potassium", "ppm"], ["s", "Sulfur", "lb/ac"], ["zn", "Zinc", "ppm"], ["cl", "Chloride", "lb/ac"], ["ph", "pH", ""], ["om", "Organic matter", "%"], ["salts", "Soluble salts", "mmho/cm"], ["cec", "CEC", "meq"]];
+// Key, name and unit, then the depth of the number shown and any other depths kept under it, as on an AGVISE report.
+HistoryTabs.MEASURES = [
+  ["n", "Nitrate-N", "lb/ac", "0-24 in", [["n1", "0-6 in"], ["n2", "6-24 in"]]], ["p", "Phosphorus", "ppm"], ["k", "Potassium", "ppm"],
+  ["s", "Sulfur", "lb/ac", "0-6 in", [["s2", "6-24 in"]]], ["cl", "Chloride", "lb/ac"], ["ph", "pH", "", "0-6 in", [["ph2", "6-24 in"]]], ["om", "Organic matter", "%"],
+  ["salts", "Soluble salts", "mmho/cm", "0-6 in", [["salts2", "6-24 in"]]], ["zn", "Zinc", "ppm"], ["cu", "Copper", "ppm"], ["b", "Boron", "ppm"], ["fe", "Iron", "ppm"], ["mn", "Manganese", "ppm"],
+  ["mg", "Magnesium", "ppm"], ["ca", "Calcium", "ppm"], ["na", "Sodium", "ppm"], ["cce", "Carbonate", "%"], ["cec", "CEC", "meq"],
+];
+// Every number a test can hold: key, label with depth, unit.
+HistoryTabs.NUMBERS = HistoryTabs.MEASURES.flatMap(([k, n, u, d, more = []]) => [[k, d ? `${n} ${d}` : n, u], ...more.map(([k2, d2]) => [k2, `${n} ${d2}`, u])]);
 
 // One point per year sampled: the average of the fields tested, each counted once however many zones it has.
 function soilTrend(tests, k) {
@@ -170,10 +178,11 @@ function soilTrend(tests, k) {
 }
 // A test from a results file with only the parts the app knows, or null without a field, a real date and a result.
 function cleanSoil(t) {
-  const text = v => String(v ?? "").trim().slice(0, 200), out = { field: text(t?.field), date: text(t?.date) };
-  for (const [k] of HistoryTabs.MEASURES) if (typeof t?.[k] === "number" && isFinite(t[k]) && t[k] >= 0) out[k] = t[k];
+  const text = v => String(v ?? "").trim().slice(0, 400), out = { field: text(t?.field), date: text(t?.date) };
+  for (const [k] of HistoryTabs.NUMBERS) if (typeof t?.[k] === "number" && isFinite(t[k]) && t[k] >= 0) out[k] = t[k];
   if (!out.field || !/^\d{4}-\d\d-\d\d$/.test(out.date) || isNaN(Date.parse(out.date)) || Object.keys(out).length < 3) return null;
   for (const k of ["zone", "lab", "note", "report"]) if (text(t[k])) out[k] = text(t[k]);
+  if (Number.isInteger(t.page) && t.page > 0) out.page = t.page;
   return out;
 }
 if (typeof module !== "undefined") module.exports = { soilTrend, cleanSoil };
