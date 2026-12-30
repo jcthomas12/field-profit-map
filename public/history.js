@@ -142,12 +142,24 @@ function HistoryTabs(ctx) {
       <div class="card"><div class="tbl"><table><thead><tr><th>Year</th><th>Apr to Sep</th><th>Full year</th><th>vs. average</th></tr></thead><tbody>${years.map(y => `<tr><td>${y.year}${y.year === thisYear ? ` <span class="note">so far</span>` : ""}</td><td>${y.season == null ? "–" : num(y.season, 1)}</td><td><b>${y.rain == null ? "–" : num(y.rain, 1)}</b></td><td>${y.year === thisYear ? "" : against(y.rain, S.all, 1)}</td></tr>`).join("")}</tbody></table></div>
       ${place()}Inches of rain plus melted snow. ${source}</p></div>`;
   });
+  // The day the GDU tab compares: today during the season, and mid July the rest of the year, until another is picked.
+  const seasonDay = () => { const t = ctx.today().slice(5); return view.day || (t >= "05-01" && t <= "10-31" ? t : "07-15"); };
+  // GDUs built up by the end of a day (MM-DD). After the freeze it stays at the total; null when this year hasn't got there yet.
+  function gduBy(y, md) {
+    if (y.gdu == null) return null;
+    const i = Math.round((Date.parse(`${y.year}-${md}`) - Date.parse(`${y.year}-05-01`)) / 864e5), over = i >= y.gduDays.length;
+    if (over && y.year === thisYear && !y.freeze) return `${y.year}-${md}` === ctx.today() ? y.gdu : null; // records run through yesterday
+    return over ? y.gdu : y.gduDays[i];
+  }
   const gdu = () => climate(years => {
-    const total = y => y.gdu, S = stats(years, total), now = years.find(y => y.year === thisYear), months = ["May", "Jun", "Jul", "Aug", "Sep"];
-    return `<div class="kpis">${now ? kpi(now.freeze ? `${thisYear}` : `${thisYear} so far`, now.gdu == null ? "–" : num(now.gdu)) : ""}${kpi("10-year average", num(S.ten))}${kpi(`${S.n}-year average`, num(S.all))}</div>
-      <div class="card"><h2>Corn growing degree units by year</h2>${chart(years, total, 0, " GDUs", "Growing degree units by year")}</div>
-      <div class="card"><div class="tbl"><table><thead><tr><th>Year</th>${months.map(m => `<th class="desk">${m}</th>`).join("")}<th>Total</th><th>vs. average</th><th>28° freeze</th></tr></thead><tbody>${years.map(y => `<tr><td>${y.year}</td>${months.map((m, i) => `<td class="desk">${y.gdu == null ? "–" : num(y.gduMonths[i])}</td>`).join("")}<td><b>${y.gdu == null ? "–" : num(y.gdu)}</b></td><td>${y.year === thisYear && !y.freeze ? "" : against(y.gdu, S.all, 0)}</td><td>${y.freeze ? monthDay(y.freeze) : "–"}</td></tr>`).join("")}</tbody></table></div>
-      ${place()}Counted from May 1 to the first 28° freeze in fall, with the 86/50 corn method. Any October heat is in the total. ${source}</p></div>`;
+    const total = y => y.gdu, md = seasonDay(), by = y => gduBy(y, md), day = monthDay(`${thisYear}-${md}`), S = stats(years, total), B = stats(years, by), now = years.find(y => y.year === thisYear), months = ["May", "Jun", "Jul", "Aug", "Sep"];
+    const show = v => v == null ? "–" : num(v), gap = now && by(now) != null && B.all ? by(now) - B.all : null;
+    const bars = columns(years.slice(0, 10).reverse().map(y => ({ value: total(y), label: y.year, top: total(y) == null ? "" : num(total(y)), mark: by(y), tip: `${y.year}: ${by(y) == null ? "" : `${num(by(y))} by ${day}, `}${show(total(y))}${y.year === thisYear && !y.freeze ? " so far" : " for the season"}` })), `Growing degree units by ${day} and for the season, by year`);
+    return `<div class="kpis">${now ? kpi(`${thisYear} by ${day}`, show(by(now)) + (gap == null ? "" : ` <span class="note">${num(Math.abs(gap))} ${gap >= 0 ? "ahead" : "behind"}</span>`)) : ""}${kpi(`${B.n}-year average by ${day}`, show(B.all))}${now ? kpi(now.freeze ? `${thisYear} season` : `${thisYear} so far`, show(now.gdu)) : ""}${kpi(`${S.n}-year average season`, show(S.all))}</div>
+      <div class="card"><div class="phead" style="margin:0"><h2 style="margin:0">Corn growing degree units by year</h2><div class="btns"><label for="gduDay">Compare on</label><input type="date" id="gduDay" value="${thisYear}-${md}" min="${thisYear}-05-01" max="${thisYear}-10-31"></div></div>
+      ${bars}<p class="note" style="margin:10px 0 0">The line on each bar is where that year was on ${day}. The full bar is the season.</p></div>
+      <div class="card"><div class="tbl"><table><thead><tr><th>Year</th><th>By ${day}</th><th>vs. avg</th>${months.map(m => `<th class="desk">${m}</th>`).join("")}<th>Season</th><th class="desk">vs. average</th><th>28° freeze</th></tr></thead><tbody>${years.map(y => `<tr><td>${y.year}</td><td><b>${show(by(y))}</b></td><td>${against(by(y), B.all, 0)}</td>${months.map((m, i) => `<td class="desk">${y.gdu == null ? "–" : num(y.gduMonths[i])}</td>`).join("")}<td><b>${show(y.gdu)}</b></td><td class="desk">${y.year === thisYear && !y.freeze ? "" : against(y.gdu, S.all, 0)}</td><td>${y.freeze ? monthDay(y.freeze) : "–"}</td></tr>`).join("")}</tbody></table></div>
+      ${place()}Counted from May 1 to the first 28° freeze in fall, with the 86/50 corn method. Any October heat is in the season total. ${source}</p></div>`;
   });
 
   page.addEventListener("click", e => {
@@ -157,7 +169,11 @@ function HistoryTabs(ctx) {
     else if (el.dataset.soil === "load") { view.msg = ""; ctx.pick(".json,application/json", loadResults); }
     else soilForm(el.dataset.soil === "edit" ? byId(D().soil, el.dataset.id) : null);
   });
-  page.addEventListener("change", e => { if (e.target.dataset.soil === "field") { view.field = e.target.value; ctx.render(); } });
+  page.addEventListener("change", e => {
+    if (e.target.id === "gduDay") {
+      const md = e.target.value.slice(5); if (md && (md < "05-01" || md > "10-31")) return;
+      view.day = md; ctx.render(); page.querySelector("#gduDay")?.focus({ preventScroll: true });
+    } if (e.target.dataset.soil === "field") { view.field = e.target.value; ctx.render(); } });
   return () => view.tab === "yields" ? ctx.yields(nav()) : { soil, rain, gdu }[view.tab]();
 }
 // Key, name and unit, then the depth of the number shown and any other depths kept under it, as on an AGVISE report.

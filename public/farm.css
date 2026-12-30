@@ -137,3 +137,5 @@ body{background:var(--navy)}
 .trends polyline{fill:none;stroke:var(--bar);stroke-width:2}.trends .dot{fill:var(--bar);stroke:var(--card);stroke-width:2}.trends .base{stroke:var(--line)}.trends text{font-size:12.5px;text-anchor:middle;fill:currentColor}.trends .yr{fill:var(--mute)}
 @media(max-width:560px){.cols-chart>div{font-size:10.5px}}
 .msgcard p{margin:0}
+.cols-chart i{position:relative}.cols-chart .mark{position:absolute;left:-3px;right:-3px;border-top:3px solid var(--gold);margin-bottom:-1px;height:0}.cols-chart .mark em{position:absolute;top:2px;left:0;right:0;text-align:center;font-style:normal;font-weight:600;color:#fff}.cols-chart .mark.low em{top:auto;bottom:4px}
+.btns label[for=gduDay]{margin:0;align-self:center}#gduDay{padding:8px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);min-height:40px}.kpi strong .note{font-weight:400}

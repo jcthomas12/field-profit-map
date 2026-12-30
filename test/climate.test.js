@@ -8,6 +8,7 @@ test("yearly rain and GDUs, counted from May 1 to the first fall freeze", () => 
   assert.equal(a.rain, 36.5); assert.equal(a.season, 18.3);
   assert.equal(b.freeze, "2024-09-11");
   assert.equal(b.gdu, 133 * 18); // 90 counts as 86 and 40 as 50, so 18 a day; May 1 to Sep 10 is 133 days
+  assert.equal(b.gduDays.length, 133); assert.equal(b.gduDays[0], 18); assert.equal(b.gduDays[132], b.gdu);
   assert.deepEqual(b.gduMonths, [558, 540, 558, 558, 180]);
 });
 test("a year with too many missing days is left blank, not counted low", () => {

@@ -12,10 +12,12 @@ function yearly(days) {
   return [...by].map(([y, list]) => {
     const freeze = list.find(d => d.date > `${y}-08-01` && d.lo != null && d.lo <= 28)?.date || null;
     const grow = list.filter(d => d.date >= `${y}-05-01` && (!freeze || d.date < freeze)), heat = d => d.hi == null || d.lo == null ? null : gdu(d.hi, d.lo);
+    let sum = 0;
     return {
       year: +y, freeze, rain: round(total(list, d => d.rain), 100),
       season: round(total(list.filter(d => d.date >= `${y}-04-01` && d.date <= `${y}-09-30`), d => d.rain), 100),
       gdu: round(total(grow, heat), 1),
+      gduDays: grow.map(d => Math.round(sum += heat(d) || 0)), // the running total at the end of each day, starting May 1
       gduMonths: ["05", "06", "07", "08", "09"].map(m => Math.round(grow.filter(d => d.date.slice(5, 7) === m).reduce((a, d) => a + (heat(d) || 0), 0))),
     };
   });

@@ -113,9 +113,10 @@ const meter = (label, done, total) => {
   return `<div class="prog"><div><b>${esc(label)}</b><span>${num(done)} of ${num(total)} ac · ${Math.floor(p)}%</span></div><div class="meter"><i style="width:${p}%"></i></div></div>`;
 };
 // Columns from zero, one hue. items: [{ value, label, tip, top }]
+// An item's mark draws a line across its bar at that value.
 function columns(items, name) {
   const mx = Math.max(...items.map(i => i.value || 0), 0.01);
-  return `<div class="cols-chart" role="img" aria-label="${esc(name)}">${items.map(i => `<div data-tip="${esc(i.tip)}">${i.top ? `<span>${esc(i.top)}</span>` : ""}<i style="height:${(i.value || 0) / mx * 86}%"></i></div>`).join("")}</div>
+  return `<div class="cols-chart" role="img" aria-label="${esc(name)}">${items.map(i => `<div data-tip="${esc(i.tip)}">${i.top ? `<span>${esc(i.top)}</span>` : ""}<i style="height:${(i.value || 0) / mx * 86}%">${i.mark != null && i.value ? `<b class="mark${i.mark / mx < .2 ? " low" : ""}" style="bottom:${Math.min(1, i.mark / i.value) * 100}%"><em>${num(i.mark)}</em></b>` : ""}</i></div>`).join("")}</div>
     <div class="cols-lab" aria-hidden="true">${items.map(i => `<span>${esc(i.label)}</span>`).join("")}</div>`;
 }
 document.addEventListener("pointermove", e => {
@@ -1061,7 +1062,7 @@ page.addEventListener("change", e => {
 });
 
 const { yields } = pages; delete pages.yields;
-const history = HistoryTabs({ esc, num, kpi, empty, columns, uid, form, page, fieldNamed, getJSON, yields, pick, save, docs: docs.soil, sendDoc, loadDocs, docsCard, signedIn: () => sync.state.signedIn, data: () => D, showing: () => tab() === "history" && !dlg.open, render: () => render() });
+const history = HistoryTabs({ today, esc, num, kpi, empty, columns, uid, form, page, fieldNamed, getJSON, yields, pick, save, docs: docs.soil, sendDoc, loadDocs, docsCard, signedIn: () => sync.state.signedIn, data: () => D, showing: () => tab() === "history" && !dlg.open, render: () => render() });
 
 // ---------- Field profit: Fields and Total costs (fields.js) ----------
 Object.assign(pages, FieldCosts({ esc, num, usd, uid, kpi, empty, form, page, fieldsIn, fieldNamed, setFarmer, data: () => D, save, render: () => render() }));
