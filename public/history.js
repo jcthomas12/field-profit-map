@@ -18,7 +18,7 @@ function HistoryTabs(ctx) {
 
   // ---------- soil tests ----------
   function soil() {
-    const all = D().soil, fields = [...new Set(all.map(t => t.fieldId))].map(id => ({ id, name: nameOf({ fieldId: id }) })).sort((a, b) => a.name.localeCompare(b.name));
+    const all = D().soil, fields = [...new Set(all.map(t => t.fieldId))].map(id => ({ id, name: nameOf({ fieldId: id }), legal: byId(D().fields, id)?.legal })).sort((a, b) => a.name.localeCompare(b.name));
     if (!fields.some(f => f.id === view.field)) view.field = "";
     const load = `<button data-soil="load">Load results</button>`, reports = ctx.docsCard("soil", "Lab reports", "Keep the PDFs from the lab here. PDFs and photos, up to 25 MB each.");
     const msg = view.msg ? `<p class="${view.bad ? "bad" : "sub"}" role="status">${esc(view.msg)}</p>` : "";
@@ -26,9 +26,9 @@ function HistoryTabs(ctx) {
     if (!all.length) return head() + `<div class="card">${empty("No soil tests yet", "Add the numbers from each lab report and they're kept here by field and date.", add + " " + load)}${msg}</div>` + reports;
     const pick = fields.length > 1 ? `<select data-soil="field" aria-label="Field"><option value="">All fields</option>${fields.map(f => `<option value="${esc(f.id)}"${f.id === view.field ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>` : "";
     const shown = all.filter(t => !view.field || t.fieldId === view.field);
-    return head(pick + load + add) + (msg ? `<div class="card msgcard">${msg}</div>` : "") + trends(shown) + fields.filter(f => !view.field || f.id === view.field).map(f => {
+    return head(pick + `<button data-act="names">Rename fields</button>` + load + add) + (msg ? `<div class="card msgcard">${msg}</div>` : "") + trends(shown) + fields.filter(f => !view.field || f.id === view.field).map(f => {
       const tests = all.filter(t => t.fieldId === f.id).sort((a, b) => b.date.localeCompare(a.date) || (a.zone || "").localeCompare(b.zone || "")), cols = MEASURES.filter(([k, , , , more = []]) => more.some(([x]) => tests.some(t => t[x] != null)) || tests.some(t => t[k] != null)), extra = more => more.filter(([k]) => tests.some(t => t[k] != null)), val = v => v != null ? +v.toFixed(3) : "–";
-      return `<div class="card"><h2>${esc(f.name)}</h2><div class="tbl"><table><thead><tr><th>Sampled</th>${cols.map(([, n, u, d]) => `<th>${n}${u || d ? `<br><span class="note">${[u, d].filter(Boolean).join(", ")}</span>` : ""}</th>`).join("")}</tr></thead><tbody>${tests.map(t => {
+      return `<div class="card"><h2>${esc(f.name)}${f.legal && f.legal !== f.name ? ` <span class="note">${esc(f.legal)}</span>` : ""} <button class="link rename" data-act="names" data-id="${esc(f.id)}">Rename</button></h2><div class="tbl"><table><thead><tr><th>Sampled</th>${cols.map(([, n, u, d]) => `<th>${n}${u || d ? `<br><span class="note">${[u, d].filter(Boolean).join(", ")}</span>` : ""}</th>`).join("")}</tr></thead><tbody>${tests.map(t => {
         const more = [t.zone, t.lab, t.note].filter(Boolean).join(". "), report = (ctx.docs.list || []).find(d => d.id === t.file);
         return `<tr><td><button class="link" data-soil="edit" data-id="${esc(t.id)}">${longDate(t.date)}</button>${more ? `<div class="note soilnote">${esc(more)}</div>` : ""}${report ? `<div class="note"><a href="api/farm/files/${esc(report.id)}${t.page ? "#page=" + t.page : ""}" target="_blank" rel="noopener" aria-label="Open the lab report for ${longDate(t.date)}">Lab report</a></div>` : ""}</td>${cols.map(([k, , , , more = []]) => `<td>${val(t[k])}${extra(more).filter(([x]) => t[x] != null).map(([x, d]) => `<div class="note">${d}: ${val(t[x])}</div>`).join("")}</td>`).join("")}</tr>`;
       }).join("")}</tbody></table></div></div>`;
@@ -63,7 +63,7 @@ function HistoryTabs(ctx) {
     ctx.form({
       title: "Load these soil tests?", submit: "Load",
       intro: `${tests.length} soil test${tests.length === 1 ? "" : "s"}${reports.length ? ` and ${reports.length} lab report${reports.length === 1 ? "" : "s"}` : ""}. Check that each name on the report goes to the right field. A test already here for the same field, date and zone is replaced.${skipped ? ` ${skipped} without a field, date or result will be skipped.` : ""}`,
-      fields: names.map((n, i) => ({ k: "f" + i, label: esc(n), type: "select", value: (mine.find(f => f.name.trim().toLowerCase() === n.toLowerCase()) || mine.find(f => D().soil.some(t => t.fieldId === f.id && t.as?.toLowerCase() === n.toLowerCase())))?.id || "", options: [["", `Add as a new field`], ...mine.map(f => [f.id, f.name])], hint: esc(tests.find(t => t.field === n)?.note) })),
+      fields: names.map((n, i) => ({ k: "f" + i, label: esc(n), type: "select", value: (FieldNames.byName(mine, n) || mine.find(f => D().soil.some(t => t.fieldId === f.id && t.as?.toLowerCase() === n.toLowerCase())))?.id || "", options: [["", `Add as a new field`], ...mine.map(f => [f.id, f.name])], hint: esc(tests.find(t => t.field === n)?.note) })),
       onSave: v => { setTimeout(() => put(tests, reports, Object.fromEntries(names.map((n, i) => [n.toLowerCase(), v["f" + i]])))); },
     });
   }
@@ -100,7 +100,7 @@ function HistoryTabs(ctx) {
         if (!v.name || !v.date) return "Enter the field and the date sampled.";
         if (!NUMBERS.some(([k]) => v[k] != null)) return "Enter at least one result.";
         if (v.ph > 14 || v.ph2 > 14) return "Check the pH. It can't be over 14.";
-        const f = D().fields.find(f => !f.gone && f.name.trim().toLowerCase() === v.name.toLowerCase()) || ctx.fieldNamed(v.name, null, +v.date.slice(0, 4));
+        const f = FieldNames.byName(D().fields.filter(f => !f.gone), v.name) || ctx.fieldNamed(v.name, null, +v.date.slice(0, 4));
         const { name, ...rest } = v, entry = Object.fromEntries(Object.entries(rest).filter(([, x]) => x != null && x !== ""));
         const saved = t && byId(D().soil, t.id);
         if (saved) D().soil[D().soil.indexOf(saved)] = { id: t.id, fieldId: f.id, ...entry, ...(saved.file ? { file: saved.file } : {}), ...(saved.page ? { page: saved.page } : {}), ...(saved.as ? { as: saved.as } : {}) }; else D().soil.push({ id: uid(), fieldId: f.id, ...entry });

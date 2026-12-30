@@ -110,7 +110,7 @@ function FieldCosts(ctx) {
     const f = list.find(f => f.id === view.field), p = planOf(f.id), crop = p?.crop || "", keys = fp().crops().map(c => c.key);
     if (crop && !keys.includes(crop)) keys.push(crop);
     const guesses = list.filter(f => !planOf(f.id)?.crop && recsOf(f.id).length).length;
-    const setup = `<div class="card"><h2>${esc(f.name)}</h2><div class="fset"><div><label for="fcCrop">Crop for ${view.year}</label><select id="fcCrop" data-fc="crop"><option value="">Choose a crop</option>${keys.map(k => `<option value="${k}"${k === crop ? " selected" : ""}>${esc(fp().label(k))}</option>`).join("")}</select></div>
+    const setup = `<div class="card"><h2>${esc(f.name)}${f.legal && f.legal !== f.name ? ` <span class="note">${esc(f.legal)}</span>` : ""} <button class="link rename" data-act="names" data-id="${esc(f.id)}">Rename</button></h2><div class="fset"><div><label for="fcCrop">Crop for ${view.year}</label><select id="fcCrop" data-fc="crop"><option value="">Choose a crop</option>${keys.map(k => `<option value="${k}"${k === crop ? " selected" : ""}>${esc(fp().label(k))}</option>`).join("")}</select></div>
       ${crop ? `<div><label for="fcAcres">Acres</label><input type="number" id="fcAcres" min="0" step="any" inputmode="decimal" data-pi="acres" value="${p.acres ?? (usualAcres(f, crop) || "")}"></div>` : ""}</div>
       ${crop ? "" : `<p class="note">Choose a crop and its prices and costs from the Inputs page fill in. You can then change them for this field only.</p>`}
       ${guesses ? `<div class="btns"><button data-fc="fromwork">Use crops from Work progress for ${guesses} field${guesses === 1 ? "" : "s"}</button></div>` : ""}</div>`;

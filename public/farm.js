@@ -69,7 +69,7 @@ const yearsWith = f => [...new Set(D.recs.filter(f).map(r => r.year))].sort((a, 
 const allCrops = () => [...new Set([...(window.fieldProfit?.crops() || []).filter(c => c.key !== "other").map(c => c.label), ...D.recs.map(r => r.crop), ...D.bins.map(b => b.crop), ...D.pols.map(p => p.crop)].filter(Boolean))];
 // Finds a field by name or adds it. Naming a deleted field again brings it back for that year.
 function fieldNamed(name, acres, year) {
-  let f = D.fields.find(f => f.name.trim().toLowerCase() === name.trim().toLowerCase());
+  let f = FieldNames.byName(D.fields, name);
   if (!f) { f = { id: uid(), name: name.trim(), acres: acres || null }; D.fields.push(f); }
   if (year >= THIS_YEAR) f.hidden = false;
   if (f.gone) f.gone = false;
@@ -268,10 +268,11 @@ async function deereSync(all) {
     const jobs = fields.map(jf => {
       let f = D.fields.find(x => x.jd === jf.id);
       if (!f) { // adopt a field typed in by hand under the same name
-        f = D.fields.find(x => !x.jd && x.name.trim().toLowerCase() === jf.name.trim().toLowerCase());
+        f = FieldNames.byName(D.fields.filter(x => !x.jd), jf.name);
         if (f) f.jd = jf.id; else { f = { id: uid(), jd: jf.id, name: jf.name }; D.fields.push(f); }
       }
-      f.name = jf.name; if (jf.acres) f.acres = +jf.acres.toFixed(1);
+      if (!f.nameSet) f.name = jf.name; else FieldNames.known(f, [jf.name]); // a name given here stays
+      if (jf.acres) f.acres = +jf.acres.toFixed(1);
       if (jf.farmer && !f.farmerSet) f.farmer = jf.farmer; // Operations Center calls the farmer a client
       return f;
     }).filter(f => !f.gone);
@@ -546,7 +547,7 @@ const pages = {
       return `<tr class="grp"><td class="l" colspan="9"><b>${esc(who) || "No farmer set"}</b> <span class="note">${fields.size} field${fields.size === 1 ? "" : "s"}, ${num(ac)} ac${rs.length ? `, ${num(sum(rs, plantedAc))} planted, ${num(sum(rs, harvAc))} harvested` : ""}</span></td></tr>`;
     };
     const body = lines.map((l, i) => (grouped && (!i || (lines[i - 1].f?.farmer || "") !== (l.f?.farmer || "")) ? groupRow(l.f?.farmer || "") : "") + l.html).join("");
-    return `<div class="phead"><h1>Work progress</h1><div class="btns"><select data-act="year" aria-label="Crop year">${years.map(v => `<option${v === y ? " selected" : ""}>${v}</option>`).join("")}</select><button data-act="addrec">Add field or crop</button>${rows.length || open.length ? `<button data-act="setfarmers">Set farmers</button><button data-act="delfields">Delete fields</button>` : ""}</div></div>
+    return `<div class="phead"><h1>Work progress</h1><div class="btns"><select data-act="year" aria-label="Crop year">${years.map(v => `<option${v === y ? " selected" : ""}>${v}</option>`).join("")}</select><button data-act="addrec">Add field or crop</button>${rows.length || open.length ? `<button data-act="setfarmers">Set farmers</button><button data-act="names">Rename fields</button><button data-act="delfields">Delete fields</button>` : ""}</div></div>
       ${deereBox(false)}
       ${crops.length ? `<div class="pair"><div class="card"><h2>Planting</h2>${bars(plantedAc)}</div><div class="card"><h2>Harvest</h2>${bars(harvAc)}</div></div>` : ""}
       ${till || spray ? `<div class="pair">${till ? `<div class="card"><h2>Tillage</h2>${till}</div>` : ""}${spray ? `<div class="card"><h2>Spraying</h2>${spray}</div>` : ""}</div>` : ""}
@@ -687,7 +688,10 @@ function recForm(r, preset = {}) {
       const crop = cropLabel(x.crop), fld = isNew ? fieldNamed(x.name, x.acres, x.year) : f;
       const clash = D.recs.find(o => o !== r && o.fieldId === fld.id && o.year === x.year && o.crop === crop);
       if (clash) return `${fld.name} already has ${crop} in ${x.year}. Tap it in the list to change it.`;
-      if (!isNew) fld.name = x.name;
+      if (!isNew && x.name && x.name !== fld.name) {
+        if (D.fields.some(o => o !== fld && !o.gone && o.name.trim().toLowerCase() === x.name.toLowerCase())) return `There's already a field named ${x.name}. Use Rename fields to combine the two.`;
+        FieldNames.rename(D.fields, fld, x.name);
+      }
       if (!isNew || x.farmer) setFarmer(fld, x.farmer || "");
       const t = r || { id: uid(), fieldId: fld.id };
       const n = { acres: x.acres, plantDate: x.plantDate, plantAc: x.plantAc, harvDate: x.harvDate, harvAc: x.harvAc, bu: x.yld != null ? Math.round(x.yld * (x.harvAc || x.acres)) : x.bu };
@@ -715,6 +719,31 @@ function farmerForm() {
       const ids = [...el.querySelectorAll("[name=pick]:checked")].map(i => i.value);
       if (!ids.length) return "Check at least one field.";
       for (const id of ids) setFarmer(byId(D.fields, id), v.farmer || "");
+    },
+  });
+}
+// Renames every field in one list, or just one. Giving a field a name that's taken combines the two, after asking.
+function namesForm(id) {
+  const one = id && byId(D.fields, id), legal = f => FieldNames.looksLegal(f.name);
+  const list = one ? [one] : D.fields.filter(f => !f.gone).sort((a, b) => legal(b) - legal(a) || a.name.localeCompare(b.name)), names = D.fields.filter(f => !f.gone).map(f => f.name).sort((a, b) => a.localeCompare(b));
+  form({
+    title: one ? "Rename field" : "Rename fields", intro: `The new name shows everywhere in the app. If the ground is already here under another name, enter that name and the two are combined.`,
+    fields: [...list.map((f, i) => ({ k: "n" + i, label: one ? "Name" : esc(f.name) + (f.legal ? ` <span class="note">(${esc(f.legal)})</span>` : ""), value: f.name, full: !!one, list: names.filter(n => n !== f.name) })),
+      ...(one ? [{ k: "legal", label: "Legal description (optional)", full: true, value: one.legal || (legal(one) ? one.name : "") }] : [])],
+    onSave: v => {
+      const wanted = {}; for (let i = 0; i < list.length; i++) { if (!v["n" + i]) return `Enter a name for ${list[i].name}.`; wanted[list[i].id] = v["n" + i]; }
+      const plan = FieldNames.planNames(D.fields, wanted); if (plan.error) return plan.error;
+      const apply = () => {
+        if (one) { if (v.legal) one.legal = v.legal; else delete one.legal; }
+        for (const [f, n] of plan.renames) FieldNames.rename(D.fields, byId(D.fields, f.id), n);
+        for (const [f, to] of plan.joins) FieldNames.combine(D, f.id, to.id);
+        if (one && !v.legal && !plan.joins.length) delete one.legal;
+      };
+      if (!plan.joins.length) return apply();
+      setTimeout(() => form({
+        title: "Combine these fields?", submit: "Combine", fields: [], onSave: apply,
+        intro: plan.joins.map(([f, to]) => `<b>${esc(f.name)}</b> goes into <b>${esc(wanted[to.id] || to.name)}</b>.`).join("<br>") + `<br><br>Soil tests, crops, yields, field work and input costs move over. Where both have the same crop or inputs for a year, the field being kept wins. This can't be undone.`,
+      }));
     },
   });
 }
@@ -1025,7 +1054,7 @@ const actions = {
   addrec: () => recForm(null), rec: el => recForm(byId(D.recs, el.dataset.id)),
   addhist: () => recForm(null, { title: "Add a harvest", year: THIS_YEAR }),
   setcrop: el => { const f = byId(D.fields, el.dataset.id); recForm(null, { title: `${f.name}, ${view.year}`, name: f.name, acres: f.acres, field: f }); },
-  setfarmers: () => farmerForm(), delfields: () => deleteForm(), undo: el => undoForm(byId(D.recs, el.dataset.id), el.dataset.what),
+  setfarmers: () => farmerForm(), names: el => namesForm(el.dataset.id), delfields: () => deleteForm(), undo: el => undoForm(byId(D.recs, el.dataset.id), el.dataset.what),
   till: el => opsForm("till", byId(D.fields, el.dataset.id)), spray: el => opsForm("spray", byId(D.fields, el.dataset.id)),
   planted: el => { const r = byId(D.recs, el.dataset.id); r.plantDate = today(); markEdited(r, ["plantDate"]); save(); render(); },
   harvested: el => recForm(byId(D.recs, el.dataset.id), { harvDate: today() }),
