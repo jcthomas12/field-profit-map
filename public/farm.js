@@ -66,7 +66,7 @@ function avgYield(recs) {
 }
 const cropsIn = recs => [...new Set(recs.map(r => r.crop).filter(Boolean))].sort((a, b) => sum(recs.filter(r => r.crop === b), r => r.acres) - sum(recs.filter(r => r.crop === a), r => r.acres));
 const yearsWith = f => [...new Set(D.recs.filter(f).map(r => r.year))].sort((a, b) => b - a);
-const allCrops = () => [...new Set(["Corn", "Soybeans", ...D.recs.map(r => r.crop), ...D.bins.map(b => b.crop), ...D.pols.map(p => p.crop)].filter(Boolean))];
+const allCrops = () => [...new Set([...(window.fieldProfit?.crops() || []).filter(c => c.key !== "other").map(c => c.label), ...D.recs.map(r => r.crop), ...D.bins.map(b => b.crop), ...D.pols.map(p => p.crop)].filter(Boolean))];
 // Finds a field by name or adds it. Naming a deleted field again brings it back for that year.
 function fieldNamed(name, acres, year) {
   let f = D.fields.find(f => f.name.trim().toLowerCase() === name.trim().toLowerCase());
@@ -498,7 +498,7 @@ const pages = {
       return a == null ? "" : `<p>${esc(c)} <b>${num(a, 1)} bu/ac</b>${b != null ? ` <span class="${a >= b ? "good" : "bad"}">${a >= b ? "▲" : "▼"} ${num(Math.abs(a - b), 1)}</span> <span class="sub">vs. prior avg</span>` : ""}</p>`;
     }).join("") : `<p class="sub">Yields by field and year show up here once you pull past harvests or enter them.</p>`;
     // Profit
-    const fp = (window.fieldProfit?.crops() || []).filter(c => c.key !== "other");
+    const fp = (window.fieldProfit?.crops() || []).filter(c => c.key !== "other" && (c.price > 0 || c.cost > 0));
     const profit = fp.map(c => `<p>${esc(c.label)} breaks even at <b>${c.price > 0 ? num(c.cost / c.price, 1) : "–"} bu/ac</b><br><span class="note">${usd(c.cost)}/ac in costs at ${usd(c.price, 2)}/bu, from your Inputs page</span></p>`).join("");
     return `<div class="phead"><div><h1>Home</h1><span class="sub">${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</span></div></div>
       ${alertsHtml()}<div class="homegrid">
@@ -582,7 +582,7 @@ const pages = {
     })(picked);
     return `<div class="phead"><h1>Bin storage</h1><div class="btns"><button data-act="addbin">Add other storage</button></div></div>
       ${D.bins.length ? `<div class="kpis">${kpi("In storage", num(T.stored) + " bu")}${T.cap ? kpi("Room left", num(T.room) + " bu") : ""}${Object.entries(T.by).map(([c, n]) => kpi(esc(c), num(n) + " bu")).join("")}${priced.length ? kpi("Value at Inputs price", usd(sum(priced, ([n, p]) => n * p))) : ""}</div>
-      ${priced.length && priced.length < value.length ? `<p class="note">The value covers corn and soybeans only, the crops with a price on the Inputs page.</p>` : ""}` : ""}
+      ${priced.length && priced.length < value.length ? `<p class="note">The value covers only the crops with a price on the Inputs page.</p>` : ""}` : ""}
       <div class="yards" role="group" aria-label="Bin yard">${Yards.list.map(y => tab(y.id, y.name, y.spots.map(binAt))).join("")}${tab("other", "Other storage", loose)}</div>
       <div class="yardpage${yard ? "" : " nomap"}">
         ${yard ? `<div class="card yardmap">${Yards.draw(yard, s => { const b = binAt(s); return { act: "pick", id: b.id, on: b === picked?.b || b.id === picked?.b.id, pct: drawPct(b), color: grainColor(b.crop), label: `${s.n}, ${esc(b.name)}: ${amount(b)}` }; })}</div>` : ""}

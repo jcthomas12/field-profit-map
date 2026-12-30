@@ -114,3 +114,6 @@ body{background:var(--navy)}
 .wxnow,.sky h2{position:relative}.wxnow::before,.sky h2::before{content:"";position:absolute;inset:-10px -14px;z-index:-1;border-radius:30px;background:#0c1a30;opacity:.42;filter:blur(16px)}
 .night .wxnow::before,.night h2::before{opacity:.2}
 .sky-fog:not(.night),.sky-cloudy:not(.night){--sky:linear-gradient(#46545f,#5d6a74)}
+/* Inputs: the Other group opens to eight crops to name. */
+.others{grid-column:1/-1;margin:0}.others summary{cursor:pointer;font-size:18px;padding:4px 0;min-height:32px}.others summary .note{margin-left:8px}.others .cols{margin-top:14px;align-items:start}
+.others .cname{font-size:17px;font-weight:700}.others .card{background:var(--bg)}.others .card:not(.slot) .cname{margin-bottom:10px}
