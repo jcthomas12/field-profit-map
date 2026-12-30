@@ -273,6 +273,19 @@ function planCalc(x){const rows=x.plan.map(r=>{const p=prodBy(r.prod);return p?{
 function linesOf(x,cat=planCalc(x).cat){const out=[],seen=new Set();for(const c of x.costs){const on=cat[c.name]!=null;if(on&&seen.has(c.name))continue;seen.add(c.name);out.push({name:c.name,perAc:on?cat[c.name]:+c.perAc||0,fromPlan:on})}
   for(const n in cat)if(!seen.has(n))out.push({name:n,perAc:cat[n],fromPlan:true});return out}
 const totOf=x=>linesOf(x).reduce((a,c)=>a+c.perAc,0);
+// Chemicals also have a type and the crops they're used on (none checked means any crop), and can be listed by either.
+const TYPES=["Herbicide","Fungicide","Insecticide","Adjuvant","Seed treatment","Growth regulator","Other"];
+let chemSort="";try{chemSort=localStorage.getItem("fpm-chemsort")||""}catch(e){}
+const cropsText=p=>p.crops?.length?p.crops.map(labelOf).join(", "):"Any crop";
+const typeSel=p=>`<select data-f="type" aria-label="Type"><option value="">Choose type</option>${TYPES.map(t=>`<option${t===p.type?" selected":""}>${t}</option>`).join("")}</select>`;
+const cropSel=p=>`<details class="cropsel"><summary>${esc(cropsText(p))}</summary>${[...new Set([...cropKeys(),...(p.crops||[])])].filter(k=>k!=="other").map(k=>`<label><input type="checkbox" value="${k}"${p.crops?.includes(k)?" checked":""}> ${esc(labelOf(k))}</label>`).join("")}</details>`;
+// Splits the chemicals into groups with a heading each. One used on two crops is listed under both.
+function chemGroups(at){
+  const name=i=>S.prods[i].name.toLowerCase(),type=i=>{const t=TYPES.indexOf(S.prods[i].type);return t<0?99:t},cmp=(a,b)=>name(a).localeCompare(name(b));
+  if(chemSort==="type")return[...TYPES,""].map(t=>[t||"No type chosen",at.filter(i=>t?S.prods[i].type===t:type(i)===99).sort(cmp)]).filter(g=>g[1].length);
+  if(chemSort==="crop"){const keys=[...new Set([...cropKeys(),...at.flatMap(i=>S.prods[i].crops||[])])];
+    return[...keys.map(k=>[labelOf(k),at.filter(i=>S.prods[i].crops?.includes(k))]),["Any crop",at.filter(i=>!S.prods[i].crops?.length)]].filter(g=>g[1].length).map(([n,l])=>[n,l.sort((a,b)=>type(a)-type(b)||cmp(a,b))])}
+  return[["",at]]}
 let othersOpen=false;
 // Products per acre fold up by kind. A row stays in the section it was added in; older rows go by their product's cost line.
 const KINDS={fert:["Fertilizer","Add fertilizer"],seed:["Seed","Add seed"],herb:["Herbicides","Add herbicide"],rest:["Other","Add product"]};
@@ -289,7 +302,7 @@ const kindOfCat=c=>/fert/i.test(c)?"fert":/chem|herb|spray|pest|fung|insect/i.te
 // Seed used to share a section with other products, so a row saved as "rest" is seed if its product is.
 const kindOf=r=>{const c=kindOfCat(prodBy(r.prod)?.cat||"");return KINDS[r.kind]&&!(r.kind==="rest"&&c==="seed")?r.kind:c};
 const opt=(p,sel)=>`<option${p.name===sel?" selected":""}>${esc(p.name)}</option>`;
-const opts=(sel,kind)=>{const own=S.prods.filter(p=>kindOfCat(p.cat||"")===kind),more=S.prods.filter(p=>!own.includes(p));
+const opts=(sel,kind,crop)=>{const own=S.prods.filter(p=>kindOfCat(p.cat||"")===kind&&(!p.crops?.length||!crop||p.crops.includes(crop))),more=S.prods.filter(p=>!own.includes(p));
   return`<option value="">Choose product</option>`+own.map(p=>opt(p,sel)).join("")+(more.length?`<optgroup label="Other products">${more.map(p=>opt(p,sel)).join("")}</optgroup>`:"")};
 const plansOpen=new Set();
 const kindSum=(x,pc,kind)=>{const at=x.plan.map((r,i)=>kindOf(r)===kind?i:-1).filter(i=>i>=0);return at.length?`${at.length} product${at.length>1?"s":""} · ${fmt$(at.reduce((a,i)=>a+pc.rows[i].cost,0),2)}/ac`:"None yet"};
@@ -306,7 +319,7 @@ function renderCosts(typing){
     <div class="row"><span>Sale price ($/bu)</span><div class="money"><input type="number" step="0.01" data-f="price" value="${x.price}"></div></div>
     <h3>Products per acre</h3>
     ${Object.entries(KINDS).map(([kind,[name,add]])=>`<details class="plan" data-kind="${kind}"${plansOpen.has(k+kind)?" open":""}><summary><b>${name}</b><span class="note" data-ksum="${kind}">${kindSum(x,pc,kind)}</span></summary>
-      ${x.plan.map((r,i)=>{if(kindOf(r)!==kind)return"";const p=prodBy(r.prod);return`<div class="prow"><select data-pf="prod" data-p="${i}" aria-label="Product">${opts(r.prod,kind)}</select><input type="number" step="any" min="0" data-pf="rate" data-p="${i}" value="${r.rate}" aria-label="Rate per acre"><span class="note" data-unit="${i}">${esc(p?(isLb(p)?"lb":p.unit||"units"):"")}/ac</span><span data-pc="${i}">${fmt$(pc.rows[i].cost,2)}</span><button class="x" data-delplan="${i}" aria-label="Remove">×</button></div>`}).join("")}
+      ${x.plan.map((r,i)=>{if(kindOf(r)!==kind)return"";const p=prodBy(r.prod);return`<div class="prow"><select data-pf="prod" data-p="${i}" aria-label="Product">${opts(r.prod,kind,k)}</select><input type="number" step="any" min="0" data-pf="rate" data-p="${i}" value="${r.rate}" aria-label="Rate per acre"><span class="note" data-unit="${i}">${esc(p?(isLb(p)?"lb":p.unit||"units"):"")}/ac</span><span data-pc="${i}">${fmt$(pc.rows[i].cost,2)}</span><button class="x" data-delplan="${i}" aria-label="Remove">×</button></div>`}).join("")}
       ${S.prods.some(p=>kindOfCat(p.cat||"")===kind)||kind==="rest"?"":`<p class="note">To list your ${name.toLowerCase()} here, add them under Product prices, ${PRICES[kind].name} at the bottom of the page.</p>`}
       <div class="btns"><button data-addplan="${kind}">${add}</button></div>
       ${kind==="fert"?`<div class="note" data-nut>${nutText(pc.nut)}</div>${x.plan.some(r=>{const p=prodBy(r.prod);return p&&anal(p)?.[0]>0})?'<p class="note">Got a variable-rate N map for a field? Load it on the map page (Ops Center prescription or Rx shapefile) and set its Product to the N product here. That field then uses the prescribed rate spot by spot; other fields use the flat rate.</p>':""}`:""}</details>`).join("")}
@@ -342,6 +355,7 @@ function actual(p){const a=String(p.analysis??codeOf(p.name)).split("-").map(Num
 function nPrice(){let best=null;for(const q of S.prods){const a=String(q.analysis??codeOf(q.name)).split("-").map(Number);if(a.length<3||a.some(isNaN)||!(a[0]>0)||a.slice(1).some(v=>v>0)||!(q.per>0)||(q.unit&&!/^\s*(lb|pound)/i.test(q.unit)))continue;const v=q.price/q.per/(a[0]/100);if(best==null||v<best)best=v}return best}
 function renderProds(){
   const row=(p,i,kind)=>`<tr data-i="${i}"><td><input type="text" data-f="name" value="${esc(p.name)}" placeholder="${PRICES[kind].eg}" aria-label="Product name"></td>
+    ${kind==="herb"?`<td>${typeSel(p)}</td><td>${cropSel(p)}</td>`:""}
     <td><select data-f="cat" aria-label="Cost line">${catList(p.cat).map(c=>`<option${c===p.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></td>
     <td><div class="money"><input type="number" step="0.01" data-f="price" value="${p.price}" aria-label="Price"></div></td>
     <td><input type="number" data-f="per" value="${p.per}" aria-label="Units per price"></td>
@@ -351,7 +365,8 @@ function renderProds(){
     <td><button class="x" data-del aria-label="Remove product">×</button></td></tr>`;
   $("prodRows").innerHTML=Object.entries(PRICES).map(([kind,L])=>{const at=S.prods.map((p,i)=>kindOfCat(p.cat||"")===kind?i:-1).filter(i=>i>=0);
     return`<details class="plan" data-prices="${kind}"${pricesOpen.has(kind)?" open":""}><summary><b>${L.name}</b><span class="note">${at.length?at.length+" listed":"None yet"}</span></summary>
-    ${at.length?`<div class="scroll"><table class="ptab"><thead><tr><th>${L.col}</th><th>Cost line</th><th>Price $</th><th>per this many units</th><th>Unit</th>${kind==="fert"?"<th>Analysis</th><th>Per lb of actual nutrient</th>":""}<th></th></tr></thead><tbody>${at.map(i=>row(S.prods[i],i,kind)).join("")}</tbody></table></div>`:""}
+    ${kind==="herb"&&at.length?`<div class="chemsort"><label for="chemSort">Sort by</label><select id="chemSort">${[["","Order added"],["crop","Crop"],["type","Product type"]].map(([v,n])=>`<option value="${v}"${v===chemSort?" selected":""}>${n}</option>`).join("")}</select></div>`:""}
+    ${at.length?`<div class="scroll"><table class="ptab"><thead><tr><th>${L.col}</th>${kind==="herb"?"<th>Type</th><th>Crops</th>":""}<th>Cost line</th><th>Price $</th><th>per this many units</th><th>Unit</th>${kind==="fert"?"<th>Analysis</th><th>Per lb of actual nutrient</th>":""}<th></th></tr></thead><tbody>${kind==="herb"?chemGroups(at).map(([n,l])=>(n?`<tr class="chemgrp"><th colspan="8">${esc(n)}</th></tr>`:"")+l.map(i=>row(S.prods[i],i,kind)).join("")).join(""):at.map(i=>row(S.prods[i],i,kind)).join("")}</tbody></table></div>`:""}
     <div class="btns"><button data-addprice="${kind}">${L.add}</button></div></details>`}).join("");
 }
 $("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data-crop]")?.dataset.crop,f=el.dataset.f;if(!k||!f)return;const x=S.crops[k];
@@ -376,10 +391,18 @@ $("cropCols").addEventListener("click",e=>{const k=e.target.closest("[data-crop]
   else if(e.target.hasAttribute("data-addplan")){x.plan.push({prod:"",rate:0,kind:e.target.dataset.addplan})}else if(e.target.dataset.delplan!=null){x.plan.splice(+e.target.dataset.delplan,1)}else return;
   save();document.activeElement.blur();renderCosts();renderLayers();renderProds();compute();
   if(e.target.dataset.addplan)$("cropCols").querySelector(`[data-crop="${k}"] select[data-p="${x.plan.length-1}"]`)?.focus()});
-$("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]"),f=e.target.dataset.f;if(!tr||!f)return;const p=S.prods[tr.dataset.i];p[f]=(f==="price"||f==="per")?(+e.target.value||0):e.target.value;if(f==="per"&&p.per<=0)p.per=1;save();$("prodRows").querySelectorAll("tr[data-i]").forEach(r=>{const a=r.querySelector(".act");if(a)a.innerHTML=actual(S.prods[r.dataset.i])});applyProds();compute();refreshCards()});
+$("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]"),f=e.target.dataset.f;if(!tr||!f)return;const p=S.prods[tr.dataset.i];p[f]=(f==="price"||f==="per")?(+e.target.value||0):e.target.value;if(f==="per"&&p.per<=0)p.per=1;save();
+  // The same chemical can be listed under two crops.
+  $("prodRows").querySelectorAll(`tr[data-i="${tr.dataset.i}"] [data-f="${f}"]`).forEach(o=>{if(o!==e.target)o.value=e.target.value});$("prodRows").querySelectorAll("tr[data-i]").forEach(r=>{const a=r.querySelector(".act");if(a)a.innerHTML=actual(S.prods[r.dataset.i])});applyProds();compute();refreshCards()});
 $("prodRows").addEventListener("change",e=>{if(e.target.dataset.f==="name"||e.target.dataset.f==="cat"){const cat=e.target.dataset.f==="cat";setTimeout(()=>{if(cat){document.activeElement?.blur?.();const p=S.prods[e.target.closest("tr")?.dataset.i];if(p){pricesOpen.add(kindOfCat(p.cat));keepOpen()}renderProds();renderCosts()}else renderCosts(true)})}});
 $("prodRows").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;S.prods.splice(+e.target.closest("tr").dataset.i,1);save();renderProds();renderCosts();compute()});
 $("prodRows").addEventListener("click",e=>{const kind=e.target.dataset.addprice;if(!kind)return;const L=PRICES[kind];S.prods.push({name:"",cat:catFor(kind),price:0,per:L.per,unit:L.unit});save();renderProds();$("prodRows").querySelector(`tr[data-i="${S.prods.length-1}"] input`)?.focus()});
+$("prodRows").addEventListener("change",e=>{const el=e.target,redraw=()=>setTimeout(()=>{document.activeElement?.blur?.();renderProds()});
+  if(el.id==="chemSort"){chemSort=el.value;try{localStorage.setItem("fpm-chemsort",chemSort)}catch(x){}renderProds();$("chemSort").focus();return}
+  if(el.dataset.f==="type"&&chemSort)return redraw();
+  const box=el.closest(".cropsel");if(!box)return;const p=S.prods[el.closest("tr").dataset.i];p.crops=[...box.querySelectorAll("input:checked")].map(i=>i.value);if(!p.crops.length)delete p.crops;box.querySelector("summary").textContent=cropsText(p);save();renderCosts(true)});
+// Regroup once the crop list is closed, not while crops are still being checked.
+$("prodRows").addEventListener("toggle",e=>{if(e.target.matches(".cropsel")&&!e.target.open&&chemSort==="crop"&&e.target.isConnected)renderProds()},true);
 $("prodRows").addEventListener("toggle",e=>{const k=e.target.dataset.prices;if(!k)return;e.target.open?pricesOpen.add(k):pricesOpen.delete(k);keepOpen()},true);
 // A rate layer whose name mentions a listed product takes that product's price.
 const rxEsc=t=>t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");

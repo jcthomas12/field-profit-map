@@ -32,3 +32,12 @@ test("products and other costs add up to the total", () => {
   assert.equal(T.prods[0].cost + T.others[0].cost, T.total);
   assert.equal(T.total, 15000);
 });
+test("the same product in several passes counts each time", () => {
+  const adj = { prods: { Urea: { prod: "Urea", pass: 2 } }, addProds: [{ id: "1", prod: "Glyphosate", kind: "herb", rate: 1, pass: 3 }] };
+  const x = buildField(main(), adj);
+  assert.deepEqual(x.plan.map(r => r.pass), [2, 1, 1, 3]);
+  assert.equal(x.plan[0].rate, 200);
+  assert.equal(x.changes, 2);
+  const T = addUp([{ acres: 10, x, calc: { rows: x.plan.map(r => ({ p: {}, cost: r.rate })), lines: [], total: 204 } }]);
+  assert.equal(T.prods.find(p => p.name === "Glyphosate").qty, 40);
+});
