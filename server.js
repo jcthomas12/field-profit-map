@@ -381,6 +381,18 @@ async function readFarm() {
   }
   return latest;
 }
+// Saves over the version it was based on. False means someone else saved first.
+async function saveFarm(version, data) {
+  // Keep each day's starting copy for 30 days, in case something needs to be brought back.
+  if (version) await db("INSERT INTO farm_daily SELECT current_date, version, data FROM farm_data WHERE id = 'farm' ON CONFLICT DO NOTHING");
+  const saved = version
+    ? await db("UPDATE farm_data SET version = version + 1, data = $2, updated_at = now() WHERE id = 'farm' AND version = $1 RETURNING version", [version, JSON.stringify(data)])
+    : await db("INSERT INTO farm_data (id, version, data) VALUES ('farm', 1, $1) ON CONFLICT DO NOTHING RETURNING version", [JSON.stringify(data)]);
+  if (!saved.rows.length) { latest = null; return false; }
+  latest = { version: saved.rows[0].version, data, at: Date.now() };
+  db("DELETE FROM farm_daily WHERE day < current_date - 30").catch(e => console.error("database:", e.message));
+  return true;
+}
 // The cookie is an expiry date signed with the passcode, so changing the passcode signs every device out.
 const sign = exp => crypto.createHmac("sha256", crypto.createHash("sha256").update("farm:" + PASSCODE).digest()).update(String(exp)).digest("hex");
 const same = (a, b) => crypto.timingSafeEqual(crypto.createHash("sha256").update(a).digest(), crypto.createHash("sha256").update(b).digest());
@@ -421,14 +433,7 @@ Object.assign(routes, {
     if (!farmUser(req)) return send(res, 401, "Not signed in", "text/plain");
     const { version, data } = await readBody(req, 8e6);
     if (!Number.isInteger(version) || !data?.farm || !["fields", "recs", "bins", "pols", "dates", "water", "pivots"].every(k => Array.isArray(data.farm[k]))) return send(res, 400, "Bad request", "text/plain");
-    // Keep each day's starting copy for 30 days, in case something needs to be brought back.
-    if (version) await db("INSERT INTO farm_daily SELECT current_date, version, data FROM farm_data WHERE id = 'farm' ON CONFLICT DO NOTHING");
-    const saved = version
-      ? await db("UPDATE farm_data SET version = version + 1, data = $2, updated_at = now() WHERE id = 'farm' AND version = $1 RETURNING version", [version, JSON.stringify(data)])
-      : await db("INSERT INTO farm_data (id, version, data) VALUES ('farm', 1, $1) ON CONFLICT DO NOTHING RETURNING version", [JSON.stringify(data)]);
-    if (!saved.rows.length) { latest = null; return send(res, 409, "Changed on another device", "text/plain"); }
-    latest = { version: saved.rows[0].version, data, at: Date.now() };
-    db("DELETE FROM farm_daily WHERE day < current_date - 30").catch(e => console.error("database:", e.message));
+    if (!await saveFarm(version, data)) return send(res, 409, "Changed on another device", "text/plain");
     send(res, 200, { version: latest.version });
   },
 });
@@ -479,6 +484,81 @@ Object.assign(routes, {
     if (!farmUser(req)) return send(res, 401, "Not signed in", "text/plain");
     await filesDb("DELETE FROM farm_files WHERE id = $1", [id]);
     send(res, 200, { ok: true });
+  },
+});
+
+// ---------- bins for the Grain contracts app ----------
+// Grain contracts runs inside Claude and reaches this server as a Claude connector (MCP over HTTP, answered statelessly).
+// BINS_KEY opens only these two tools: it can't read or change anything else, and the passcode doesn't work here.
+const BINS_KEY = (process.env.BINS_KEY || "").trim();
+const BINS_READY = !!process.env.DATABASE_URL && BINS_KEY.length >= 20;
+if (BINS_KEY && !BINS_READY) console.warn("The bins connector is off: it needs DATABASE_URL and a BINS_KEY of at least 20 characters.");
+const { binLevel } = require("./public/sync.js");
+const refuse = m => Object.assign(new Error(m), { tool: true }); // a reason to show the person
+const binInfo = b => ({ id: b.id, name: b.name, crop: b.crop || "", bu: binLevel(b.moves) });
+
+const BIN_TOOLS = {
+  list_bins: {
+    about: { title: "List bins", description: "Lists the farm's grain bins with the crop and bushels in each.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: { readOnlyHint: true } },
+    run: async () => ({ bins: ((await readFarm()).data?.farm.bins || []).map(binInfo) }),
+  },
+  // Sets where one load came from, rather than adding a subtraction, so sending the same load twice counts once,
+  // and moving it to another bin or removing it puts the bushels back.
+  set_load: {
+    about: { title: "Record a load out of a bin", description: "Records which bin a hauled load came out of. Used by the Grain contracts app each time a load is saved, changed or deleted. Calling it again for the same load replaces what was recorded; bin null takes the load back out of every bin.",
+      inputSchema: { type: "object", required: ["load", "bin"], additionalProperties: false, properties: {
+        load: { type: "string", description: "The load's id in Grain contracts" },
+        bin: { type: ["string", "null"], description: "A bin id from list_bins, or null for none" },
+        bu: { type: "number", description: "Bushels hauled" },
+        date: { type: "string", description: "YYYY-MM-DD" },
+        at: { type: "string", description: "When the load was logged, as an ISO time" },
+        note: { type: "string", description: "Shown in the bin's log" },
+      } }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true } },
+    run: async ({ load, bin, bu, date, at, note }) => {
+      if (typeof load !== "string" || !/^[\w-]{1,64}$/.test(load)) throw refuse("That load has no usable id.");
+      if (bin !== null && typeof bin !== "string") throw refuse("Choose a bin.");
+      const when = Date.parse(at);
+      if (bin !== null && !(bu > 0 && bu < 1e6 && /^\d{4}-\d{2}-\d{2}$/.test(date) && when <= Date.now() + 86400000)) throw refuse("That load is missing its bushels or date.");
+      const id = "gc_" + load;
+      for (let tries = 0; tries < 6; tries++) {
+        const cur = await readFarm();
+        if (!cur.data) throw refuse("The dashboard has no synced bins yet. Sign in to sync on its Home page.");
+        const data = structuredClone(cur.data), bins = data.farm.bins, to = bins.find(b => b.id === bin);
+        if (bin !== null && !to) throw refuse("That bin isn't on the dashboard anymore. Choose another.");
+        for (const b of bins) if (b !== to) b.moves = b.moves.filter(m => m.id !== id);
+        if (to) {
+          const move = { id, date, at: when, bu: -Math.round(bu), note: String(note || "Hauled out").slice(0, 200) }, i = to.moves.findIndex(m => m.id === id);
+          if (i < 0) to.moves.push(move); else to.moves[i] = move;
+        }
+        if (JSON.stringify(data) === JSON.stringify(cur.data) || await saveFarm(cur.version, data)) return { ok: true, bins: bins.map(binInfo) };
+      }
+      throw new Error("busy");
+    },
+  },
+};
+const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+Object.assign(routes, {
+  "POST /mcp": async (req, res) => {
+    if (!BINS_READY) return send(res, 404, "The bins connector isn't set up on this server.", "text/plain");
+    const key = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || String(req.headers["x-api-key"] || "");
+    if (!same(key.trim(), BINS_KEY)) return send(res, 401, { error: "Wrong or missing key" });
+    const { id, method, params = {} } = await readBody(req, 20000) || {};
+    if (id === undefined) { res.writeHead(202); return res.end(); } // a notification, which gets no answer
+    const answer = result => send(res, 200, { jsonrpc: "2.0", id, result }), fail = (code, message) => send(res, 200, { jsonrpc: "2.0", id, error: { code, message } });
+    if (method === "initialize") return answer({ protocolVersion: MCP_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : MCP_VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "farm-bins", title: "Farm bins", version: "1.0.0" } });
+    if (method === "ping") return answer({});
+    if (method === "tools/list") return answer({ tools: Object.entries(BIN_TOOLS).map(([name, t]) => ({ name, ...t.about })) });
+    if (method !== "tools/call") return fail(-32601, "Method not found");
+    if (!Object.hasOwn(BIN_TOOLS, params.name)) return fail(-32602, "Unknown tool");
+    try {
+      const out = await BIN_TOOLS[params.name].run(params.arguments || {});
+      answer({ content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out });
+    } catch (e) {
+      if (!e.tool) console.error("bins connector:", e.message);
+      answer({ content: [{ type: "text", text: e.tool ? e.message : "The farm database isn't answering. Try again." }], isError: true });
+    }
   },
 });
 

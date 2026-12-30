@@ -60,6 +60,10 @@ function tidy(data) {
   return data;
 }
 
+// Bushels in a bin: its log replayed in order. A bin can't go below empty, and a measurement (set) replaces whatever
+// the log added up to by then, so taking an earlier entry back out doesn't disturb a later measurement.
+const binLevel = moves => [...moves].sort((a, b) => (a.at || 0) - (b.at || 0)).reduce((n, m) => Math.max(0, m.set ?? n + (m.bu || 0)), 0);
+
 const KEY = "farm-sync"; // { version, base } as last agreed with the server
 function FarmSync({ get, set, busy, onStatus }) {
   const state = { ready: false, signedIn: false, at: 0, error: "" };
@@ -129,6 +133,6 @@ function FarmSync({ get, set, busy, onStatus }) {
     async signOut() { await call("logout", "POST"); active = false; clearTimeout(timer); state.signedIn = false; state.at = 0; localStorage.removeItem(KEY); agreed = { version: 0, base: undefined }; },
   };
 }
-Object.assign(root, { FarmSync });
-if (typeof module !== "undefined") module.exports = { merge, tidy, same };
+Object.assign(root, { FarmSync, binLevel });
+if (typeof module !== "undefined") module.exports = { merge, tidy, same, binLevel };
 })(typeof window === "undefined" ? globalThis : window);

@@ -30,6 +30,12 @@ merges its changes when it reconnects (`public/sync.js`). The server keeps each 
 Without those variables, **Home > Save backup / Restore backup** moves them, with Inputs, to another device.
 Numbers entered by hand are kept when John Deere data is updated.
 
+## Bins in the Grain contracts app
+
+With syncing on, set `BINS_KEY` (at least 20 random characters) to let the Grain contracts app in Claude take loads out of bins.
+Then add `https://<your address>/mcp` in Claude as a custom connector named **Farm bins**, with that key as its API key. The key can only
+list bins and record loads. Each load is stored in the bin's log under the load's own id, so changing its bin, or deleting it, puts the bushels back.
+
 The dashboard tabs are in `public/farm.js` and `public/farm.css`, the profit map is in `public/index.html`, and `server.js`
 talks to John Deere and the weather services.
 

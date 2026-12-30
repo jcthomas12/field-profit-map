@@ -19,3 +19,5 @@ services:
         sync: false
       - key: FARM_PASSCODE
         sync: false
+      - key: BINS_KEY
+        sync: false

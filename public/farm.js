@@ -409,7 +409,7 @@ const LIQUID_N = [["UAN 28%", /\b28\b/, 10.67 * 0.28], ["UAN 32%", /\b32\b/, 11.
 const nPerGal = product => LIQUID_N.find(([, rx]) => rx.test(product))?.[2] ?? null;
 
 // ---------- bins ----------
-const inBin = b => Math.max(0, sum(b.moves, m => m.bu));
+const inBin = b => binLevel(b.moves);
 const BU_PER_FT3 = 0.8036;
 const cylinder = (dia, h) => Math.PI / 4 * dia * dia * h * BU_PER_FT3;
 function binTotals() {
@@ -811,7 +811,7 @@ function binForm(b) {
   });
 }
 function moveForm(b, kind) {
-  const have = inBin(b), log = (bu, v, note) => { b.moves.push({ id: uid(), date: v.date || today(), at: Date.now(), bu: Math.round(bu), note: v.note || note }); keepBin(b); };
+  const have = inBin(b), log = (bu, v, note, more) => { b.moves.push({ id: uid(), date: v.date || today(), at: Date.now(), bu: Math.round(bu), note: v.note || note, ...more }); keepBin(b); };
   const base = [{ k: "date", label: "Date", type: "date", value: today() }, { k: "note", label: "Note", value: "", full: true }];
   if (kind === "fill") form({
     title: `Add grain to ${b.name}`, intro: `${num(have)} bu in it now${b.cap ? `, room for ${num(Math.max(0, b.cap - have))} more` : ""}.`, submit: "Add grain",
@@ -830,7 +830,7 @@ function moveForm(b, kind) {
   else form({
     title: `Set what's in ${b.name}`, intro: b.dia ? "Enter the bushels, or the average depth of the leveled grain." : "Enter the bushels in the bin now. Add a diameter to the bin to go by grain depth instead.", submit: "Set amount",
     fields: [{ k: "bu", label: "Bushels", type: "number" }, ...(b.dia ? [{ k: "depth", label: "or grain depth (ft)", type: "number" }] : []), ...base],
-    onSave: v => { const n = v.bu ?? (v.depth != null ? cylinder(b.dia, v.depth) : null); if (n == null) return "Enter bushels" + (b.dia ? " or a depth." : "."); log(Math.round(n) - have, v, "Measured"); },
+    onSave: v => { const n = v.bu ?? (v.depth != null ? cylinder(b.dia, v.depth) : null); if (n == null) return "Enter bushels" + (b.dia ? " or a depth." : "."); log(Math.round(n) - have, v, "Measured", { set: Math.round(n) }); },
   });
 }
 function gearForm(g) {
