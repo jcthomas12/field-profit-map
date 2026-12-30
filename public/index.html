@@ -77,11 +77,11 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
 </head>
 <body>
 <div class="top"><a class="brand" href="#home"><img src="logo.png" width="151" height="76" alt="Thomas Grain Farms, Velva, ND: farm dashboard home"></a>
-<nav class="tabbar" id="tabbar" aria-label="Dashboard"><a href="#home">Home</a><a href="#work">Work progress</a><a href="#irrigation">Irrigation</a><a href="#bins">Bins</a><a href="#service">Service</a><a href="#insurance">Insurance</a><a href="#weather">Weather</a><a href="#history">History</a><a href="#map" data-also="inputs">Field profit</a></nav></div>
+<nav class="tabbar" id="tabbar" aria-label="Dashboard"><a href="#home">Home</a><a href="#work">Work progress</a><a href="#irrigation">Irrigation</a><a href="#bins">Bins</a><a href="#service">Service</a><a href="#insurance">Insurance</a><a href="#weather">Weather</a><a href="#history">History</a><a href="#map" data-also="inputs fields totals">Field profit</a></nav></div>
+<header id="profitHead" hidden><h1>Field profit</h1><nav class="nav" aria-label="Field profit"><a href="#map" id="navMap">Map</a><a href="#inputs" id="navInputs">Inputs</a><a href="#fields" id="navFields">Fields</a><a href="#totals" id="navTotals">Total costs</a></nav><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
 <main class="page" id="farmPage"></main>
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
 <div id="ftip" role="status"></div>
-<header id="profitHead" hidden><h1>Field profit</h1><nav class="nav" aria-label="Field profit"><a href="#map" id="navMap">Map</a><a href="#inputs" id="navInputs">Inputs</a></nav><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
 <section id="inputsPage" class="ipage" hidden>
   <p class="sub">Enter your prices once here. The map uses the crop that matches each field.</p>
   <div class="cols" id="cropCols"></div>
@@ -269,22 +269,24 @@ const anal=p=>{const a=String(p.analysis??codeOf(p.name)).split("-").map(Number)
 function planCalc(x){const rows=x.plan.map(r=>{const p=prodBy(r.prod);return p?{p,cost:(+r.rate||0)*p.price/(p.per||1)}:{p:null,cost:0}});
   const cat={},nut=[0,0,0,0];rows.forEach((o,i)=>{if(!o.p)return;cat[o.p.cat]=(cat[o.p.cat]||0)+o.cost;const a=anal(o.p);if(a&&isLb(o.p))a.forEach((v,j)=>nut[j]+=(+x.plan[i].rate||0)*v/100)});return{rows,cat,nut}}
 // A cost line with planned products uses the plan's total instead of the typed $/ac.
-const eff=(x,c)=>{const pc=planCalc(x).cat;return pc[c.name]!=null?pc[c.name]:c.perAc};
-const totOf=x=>x.costs.reduce((a,c)=>a+eff(x,c),0);
+// Every cost line once, plus products whose cost line was renamed or removed, so nothing is missed or counted twice.
+function linesOf(x,cat=planCalc(x).cat){const out=[],seen=new Set();for(const c of x.costs){const on=cat[c.name]!=null;if(on&&seen.has(c.name))continue;seen.add(c.name);out.push({name:c.name,perAc:on?cat[c.name]:+c.perAc||0,fromPlan:on})}
+  for(const n in cat)if(!seen.has(n))out.push({name:n,perAc:cat[n],fromPlan:true});return out}
+const totOf=x=>linesOf(x).reduce((a,c)=>a+c.perAc,0);
 let othersOpen=false;
 // Products per acre fold up by kind. A row stays in the section it was added in; older rows go by their product's cost line.
 const KINDS={fert:["Fertilizer","Add fertilizer"],herb:["Herbicides","Add herbicide"],rest:["Seed and other","Add product"]};
 const kindOfCat=c=>/fert/i.test(c)?"fert":/chem|herb|spray|pest|fung|insect/i.test(c)?"herb":"rest";
 const kindOf=r=>KINDS[r.kind]?r.kind:kindOfCat(prodBy(r.prod)?.cat||"");
+const opt=(p,sel)=>`<option${p.name===sel?" selected":""}>${esc(p.name)}</option>`;
+const opts=(sel,kind)=>{const own=S.prods.filter(p=>kindOfCat(p.cat||"")===kind),more=S.prods.filter(p=>!own.includes(p));
+  return`<option value="">Choose product</option>`+own.map(p=>opt(p,sel)).join("")+(more.length?`<optgroup label="Other products">${more.map(p=>opt(p,sel)).join("")}</optgroup>`:"")};
 const plansOpen=new Set();
 const kindSum=(x,pc,kind)=>{const at=x.plan.map((r,i)=>kindOf(r)===kind?i:-1).filter(i=>i>=0);return at.length?`${at.length} product${at.length>1?"s":""} · ${fmt$(at.reduce((a,i)=>a+pc.rows[i].cost,0),2)}/ac`:"None yet"};
 function renderCosts(){
   const Y=curY(),c=Y?Y.crop:S.tab,cp=S.crops[c],tot=totOf(cp);
   $("priceSum").innerHTML=`${Y?`${esc(Y.name)} uses <b>${esc(labelOf(c))}</b>`:`<b>${esc(labelOf(c))}</b>`}: ${fmt$(cp.price,2)}/bu, ${fmt$(tot)}/ac in costs (break-even ${cp.price>0?fmt(tot/cp.price,0):"–"} bu/ac).`;
   if(document.activeElement&&$("inputsPage").contains(document.activeElement))return;
-  const opt=(p,sel)=>`<option${p.name===sel?" selected":""}>${esc(p.name)}</option>`;
-  const opts=(sel,kind)=>{const own=S.prods.filter(p=>kindOfCat(p.cat||"")===kind),more=S.prods.filter(p=>!own.includes(p));
-    return`<option value="">Choose product</option>`+own.map(p=>opt(p,sel)).join("")+(more.length?`<optgroup label="Other products">${more.map(p=>opt(p,sel)).join("")}</optgroup>`:"")};
   const cardOf=k=>{const x=S.crops[k],pc=planCalc(x),slot=SLOTS.includes(k),on=Y&&Y.crop===k?' <span class="note">(current map)</span>':"";
     const head=slot?`<label for="nm_${k}">Crop ${k.slice(1)}${on}</label><input type="text" id="nm_${k}" class="cname" data-f="cropName" value="${esc(x.name)}" placeholder="Type a crop name" autocomplete="off">`:`<h2>${labelOf(k)}${on}</h2>`;
     if(slot&&!x.name.trim())return`<div class="card slot" data-crop="${k}">${head}</div>`;
@@ -341,6 +343,12 @@ $("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data
   save();compute();refreshCards()});
 $("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data-crop]")?.dataset.crop,f=el.dataset.pf;if(!k||!f)return;const r=S.crops[k].plan[el.dataset.p];
   if(f==="rate")r.rate=+el.value||0;else r.prod=el.value;save();compute();refreshCards()});
+// Renaming a product or cost line keeps what uses it: the crops' product lists, loaded maps and each field's changes.
+let nameWas="";const renamed=d=>window.dispatchEvent(new CustomEvent("inputs-renamed",{detail:d}));
+$("inputsPage").addEventListener("focusin",e=>{if(e.target.dataset.f==="name")nameWas=e.target.value});
+$("cropCols").addEventListener("change",e=>{const el=e.target,crop=el.closest("[data-crop]")?.dataset.crop;if(el.dataset.f==="name"&&crop&&nameWas&&el.value&&nameWas!==el.value){renamed({crop,from:nameWas,to:el.value});nameWas=el.value}});
+$("prodRows").addEventListener("change",e=>{const el=e.target,from=nameWas,to=el.value;if(el.dataset.f!=="name"||!from||!to||from===to||prodBy(from))return;nameWas=to;
+  for(const k in S.crops)for(const r of S.crops[k].plan)if(r.prod===from)r.prod=to;for(const L of layers)if(L.prod===from)L.prod=to;save();renamed({prod:true,from,to})});
 // A crop's price and costs show up once it has a name.
 $("cropCols").addEventListener("change",e=>{const el=e.target;if(el.dataset.f!=="cropName")return;const card=el.closest("[data-crop]"),k=card.dataset.crop,on=!!el.value.trim();
   renderLayers();if(on===!card.classList.contains("slot"))return;
@@ -366,8 +374,8 @@ function prodMatch(p,name){const n=name.toLowerCase(),pn=p.name.trim().toLowerCa
 function applyProds(){let hit=false;for(const L of layers){if(L.role!=="input")continue;const p=S.prods.find(p=>prodMatch(p,L.name));
   if(p){Object.assign(L,{cat:p.cat,price:p.price,per:p.per||1,prod:p.name});hit=true}}if(hit)renderLayers()}
 // The dashboard's own tabs live in farm.js; this shows or hides the profit map and Inputs pages.
-function route(){const inp=location.hash==="#inputs",map=location.hash==="#map";$("inputsPage").hidden=!inp;$("mapPage").hidden=!map;$("profitHead").hidden=!inp&&!map;
-  for(const[id,on]of[["navMap",map],["navInputs",inp]])on?$(id).setAttribute("aria-current","page"):$(id).removeAttribute("aria-current");
+function route(){const inp=location.hash==="#inputs",map=location.hash==="#map",fld=location.hash==="#fields",tot=location.hash==="#totals";$("inputsPage").hidden=!inp;$("mapPage").hidden=!map;$("profitHead").hidden=!inp&&!map&&!fld&&!tot;$("headSub").hidden=fld||tot;
+  for(const[id,on]of[["navMap",map],["navInputs",inp],["navFields",fld],["navTotals",tot]])on?$(id).setAttribute("aria-current","page"):$(id).removeAttribute("aria-current");
   if(inp){document.activeElement?.blur?.();renderCosts();renderProds()}else if(map)setTimeout(()=>{fitView();drawHist()},0)}
 addEventListener("hashchange",route);
 for(const k of ["cell","minpts"]){$(k).value=S[k];$(k).addEventListener("input",()=>{S[k]=+$(k).value||DEF[k];save();compute()})}
@@ -410,12 +418,12 @@ function compute(){
         for(let ix=Math.floor(x0);ix<=x1;ix++)for(let iy=Math.floor(y0);iy<=y1;iy++){const c=cells.get(ix+","+iy);if(!c||c.r[L.id]!=null)continue;if(inside(ix+.5,iy+.5,R2)){c.r[L.id]=v;sum+=v;n++}}}}
     layerMean[L.id]=n?sum/n:null}
   const byCat={};for(const L of inputs)if(layerMean[L.id]!=null)(byCat[L.cat]=byCat[L.cat]||[]).push(L);
-  const CP=S.crops[Y.crop]||S.crops.corn;const price=CP.price,cellAc=s*s/4046.856,out=[];
+  const CP=S.crops[Y.crop]||S.crops.corn;const lines=linesOf(CP),price=CP.price,cellAc=s*s/4046.856,out=[];
   // With a yield map the guess becomes the field's average, so good and poor spots keep their pattern. Without one it's flat.
   let real=0;for(const c of cells.values())real+=c.y/c.n/cells.size;
   for(const c of cells.values()){
     const y=guess==null?c.y/c.n:real>0?c.y/c.n*guess/real:guess;let cost=0;
-    for(const cl of CP.costs){const ls=byCat[cl.name]||[],flat=eff(CP,cl);
+    for(const cl of lines){const ls=byCat[cl.name]||[],flat=cl.perAc;
       const rows=CP.plan.filter(r=>prodBy(r.prod)?.cat===cl.name);
       const loose=ls.filter(L=>!rows.some(r=>r.prod===L.prod)),hitLoose=loose.filter(L=>c.r[L.id]!=null);
       if(hitLoose.length){for(const L of hitLoose)cost+=layerCost(L,c.r[L.id]);continue} // as-applied data replaces the whole line here
@@ -633,6 +641,9 @@ jdInit();
 if(!layers.length)demo();
 // What the dashboard tabs read from the Inputs page.
 window.fieldProfit={crops:()=>cropKeys().map(key=>({key,label:labelOf(key),price:S.crops[key].price,cost:totOf(S.crops[key])})),cropKey:cropOf,
+  // For the Fields and Total costs pages (fields.js).
+  label:labelOf,crop:k=>S.crops[k],kinds:KINDS,kindOf,options:opts,isLb,
+  calc:x=>{const pc=planCalc(x),lines=linesOf(x,pc.cat);return{rows:pc.rows,cat:pc.cat,lines,total:lines.reduce((a,c)=>a+c.perAc,0)}},
   // For syncing: a copy of the Inputs, and a way to swap in newer ones from another device.
   get:()=>{const c=structuredClone(S);delete c.tab;for(const k in c.crops)if(untouched(k))delete c.crops[k];return c},
   set:v=>{Object.assign(S,structuredClone(v));fillCrops();try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
@@ -643,6 +654,7 @@ window.fieldProfit={crops:()=>cropKeys().map(key=>({key,label:labelOf(key),price
 <script src="sync.js"></script>
 <script src="yards.js"></script>
 <script src="sky.js"></script>
+<script src="fields.js"></script>
 <script src="farm.js"></script>
 </body>
 </html>

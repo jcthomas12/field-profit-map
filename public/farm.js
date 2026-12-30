@@ -20,7 +20,7 @@ const THIS_YEAR = new Date().getFullYear();
 // ---------- saved data ----------
 const KEY = "farm-dash";
 const blank = () => ({
-  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [], gear: [], svc: [],
+  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [], gear: [], svc: [], plans: [],
   pivots: [{ id: "sidehill", name: "Sidehill Pivot", acres: null, crop: "" }, { id: "creek", name: "Creek Pivot", acres: null, crop: "" }],
   // Usual dates for spring-planted corn and soybeans; editable, since they vary by county and crop.
   dates: [
@@ -721,13 +721,13 @@ function deleteForm(picked = []) {
     title: picked.length === 1 ? `Delete ${byId(D.fields, picked[0]).name}?` : "Delete fields", submit: "Delete",
     fields: [
       { k: "list", type: "html", html: `<div class="picks"${picked.length === 1 ? " hidden" : ""}>${here.map(f => `<label><input type="checkbox" name="pick" value="${esc(f.id)}"${picked.includes(f.id) ? " checked" : ""}> ${esc(f.name)}${f.acres ? ` <span class="note">${num(f.acres, 1)} ac</span>` : ""}</label>`).join("")}</div>` },
-      { k: "how", label: "Delete from", type: "select", full: true, value: "later", options: [["later", `${y} and later, keep earlier years`], ["year", `${y} only`], ["all", "Every year, including yield history"]], hint: "This also deletes the crop, tillage and spraying entries for those years. A John Deere update won't bring them back. To get a field back, add it again under the same name." },
+      { k: "how", label: "Delete from", type: "select", full: true, value: "later", options: [["later", `${y} and later, keep earlier years`], ["year", `${y} only`], ["all", "Every year, including yield history"]], hint: "This also deletes the crop, tillage, spraying and input cost entries for those years. A John Deere update won't bring them back. To get a field back, add it again under the same name." },
     ],
     onSave: (v, el) => {
       const ids = [...el.querySelectorAll("[name=pick]:checked")].map(i => i.value);
       if (!ids.length) return "Check at least one field.";
       const hit = o => ids.includes(o.fieldId) && (v.how === "all" || (v.how === "year" ? o.year === y : o.year >= y));
-      D.recs = D.recs.filter(r => !hit(r)); D.ops = D.ops.filter(o => !hit(o));
+      D.recs = D.recs.filter(r => !hit(r)); D.ops = D.ops.filter(o => !hit(o)); D.plans = D.plans.filter(p => !hit(p));
       for (const id of ids) {
         const f = byId(D.fields, id);
         if (v.how === "year") f.skip = [...new Set([...(f.skip || []), y])];
@@ -1052,19 +1052,24 @@ page.addEventListener("change", e => {
   render();
 });
 
+// ---------- Field profit: Fields and Total costs (fields.js) ----------
+Object.assign(pages, FieldCosts({ esc, num, usd, uid, kpi, empty, form, page, fieldsIn, fieldNamed, data: () => D, save, render: () => render() }));
+
 // ---------- routing ----------
 const tab = () => { const h = location.hash.slice(1); return pages[h] ? h : h === "map" || h === "inputs" ? "" : "home"; };
 function render() {
   const t = tab();
   page.hidden = !t;
+  const typing = document.activeElement?.dataset?.pi; // syncing can redraw the Fields page while a number is being typed
   if (t) page.innerHTML = (saveFailed ? `<div class="msg" style="margin:0 0 14px">This browser isn't saving your changes. It may be in private mode or out of space.</div>` : "") + pages[t]();
+  if (typing) [...page.querySelectorAll("[data-pi]")].find(e => e.dataset.pi === typing)?.focus({ preventScroll: true });
   Sky.mount(page);
   $("ftip").style.display = "none";
 }
 function go() {
   const h = location.hash.slice(1) || "home", t = tab();
   for (const a of $("tabbar").children) {
-    const on = a.hash === "#" + (t || h) || a.dataset.also === h;
+    const on = a.hash === "#" + (t || h) || a.dataset.also?.split(" ").includes(h);
     if (on) { a.setAttribute("aria-current", "page"); a.scrollIntoView({ block: "nearest", inline: "center" }); } else a.removeAttribute("aria-current");
   }
   view.importMsg = ""; view.gear = ""; if (!view.syncing) view.syncMsg = "";
@@ -1076,6 +1081,6 @@ function go() {
 addEventListener("hashchange", go);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && ["home", "weather", "irrigation"].includes(tab())) loadWeather(); });
 // Another tab of this browser saved something: pick it up so this tab doesn't write over it.
-addEventListener("storage", e => { if (e.key === KEY && e.newValue && !dlg.open) { load(); render(); } if (e.key === "fpm-settings" && e.newValue) window.fieldProfit?.set(JSON.parse(e.newValue)); });
+addEventListener("storage", e => { if (e.key === KEY && e.newValue && !dlg.open) { load(); render(); } if (e.key === "fpm-settings" && e.newValue) { window.fieldProfit?.set(JSON.parse(e.newValue)); if (["fields", "totals"].includes(tab()) && !dlg.open) render(); } });
 go(); deereInit(); sync.init();
 })();
