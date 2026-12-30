@@ -12,7 +12,7 @@ One place for the farm, opening on a Home screen that sums up every tab:
   Estimates only: RP pays on the higher of projected and harvest price (capped at twice projected), RP-HPE and YP on projected.
 - **Weather:** National Weather Service forecast and alerts over a moving sky that matches the weather (still if the device asks for less motion), with daily rain and growing degree units from RCC ACIS (PRISM). U.S. only.
 - **History:** yields by crop, field and year from John Deere, a CSV (`field, year, crop, acres, yield`), or by hand.
-- **Field profit:** the profit map and Inputs pages described below.
+- **Field profit:** the profit map and Inputs pages described below. Inputs has corn, soybeans, wheat and canola, then **Other**, which opens to eight crops you can name, plus the costs used for any crop that isn't listed. **Try a yield** on the map shows profit at any average yield you type, without changing the field's own data.
 
 ## Sync between devices
 
