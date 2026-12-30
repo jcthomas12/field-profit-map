@@ -115,10 +115,10 @@ function FieldCosts(ctx) {
       ${crop ? "" : `<p class="note">Choose a crop and its prices and costs from the Inputs page fill in. You can then change them for this field only.</p>`}
       ${guesses ? `<div class="btns"><button data-fc="fromwork">Use crops from Work progress for ${guesses} field${guesses === 1 ? "" : "s"}</button></div>` : ""}</div>`;
     if (!crop) return head + setup;
-    const w = work(f, p), { x, calc, acres } = w, diff = calc.total - w.main.total, byRow = i => calc.rows[i];
+    const w = work(f, p), { x, calc, acres } = w, diff = calc.total - w.main.total, byRow = i => calc.rows[i], rateOf = (r, i) => fp().rateIn(byRow(i).p, r.kind);
     const kpis = wrap("kpis", "kpis", kpi("Cost per acre", usd(calc.total, 2)) + kpi("Field total", acres ? usd(calc.total * acres) : "Needs acres") + kpi("Break-even yield", x.price > 0 ? `${num(calc.total / x.price, 1)} bu` : "Needs price")
       + kpi("Compared to Inputs page", Math.abs(diff) < .005 ? "Same" : `${diff > 0 ? "+" : "−"}${usd(Math.abs(diff), 2)}/ac`));
-    const prodRow = (r, i, move = "") => `<div class="prow${r.changed || r.moved || r.own ? " mine" : ""}"><div class="ptop">${r.own ? `<select data-fc="addprod" data-k="${esc(r.k)}" aria-label="Product">${fp().options(r.prod, r.kind, crop)}</select>` : `<b>${esc(r.prod)}</b>`}${move}</div><input type="number" step="any" min="0" inputmode="decimal" data-pi="${esc(r.k)}" value="${r.rate}" aria-label="${esc(r.prod || "Product")} rate per acre"><span class="note">${esc(unit(byRow(i).p))}/ac</span><span data-out="c:${esc(r.k)}">${byRow(i).p || !r.prod ? usd(byRow(i).cost, 2) : `<span class="bad">No price</span>`}</span><button class="x" data-fc="del" data-k="${esc(r.k)}" aria-label="Remove ${esc(r.prod || "product")}">×</button>${wrap("note full", "n:" + r.k, lineNote(r, `${num(r.main, r.main % 1 ? 2 : 0)} ${esc(unit(byRow(i).p))}/ac`))}</div>`;
+    const prodRow = (r, i, move = "") => `<div class="prow${r.changed || r.moved || r.own ? " mine" : ""}"><div class="ptop">${r.own ? `<select data-fc="addprod" data-k="${esc(r.k)}" aria-label="Product">${fp().options(r.prod, r.kind, crop)}</select>` : `<b>${esc(r.prod)}</b>`}${move}</div><input type="number" step="any" min="0" inputmode="decimal" data-pi="${esc(r.k)}" value="${fp().shownRate(r.rate, rateOf(r, i).f)}" aria-label="${esc(r.prod || "Product")} rate per acre"><span class="note">${esc(rateOf(r, i).unit)}/ac</span><span data-out="c:${esc(r.k)}">${byRow(i).p || !r.prod ? usd(byRow(i).cost, 2) : `<span class="bad">No price</span>`}</span><button class="x" data-fc="del" data-k="${esc(r.k)}" aria-label="Remove ${esc(r.prod || "product")}">×</button>${wrap("note full", "n:" + r.k, lineNote(r, `${+fp().shownRate(r.main, rateOf(r, i).f).toFixed(2)} ${esc(rateOf(r, i).unit)}/ac`))}</div>`;
     // Passes are shown as 1, 2, 3 in order, even after one between them is emptied.
     const passes = (kind, at, add) => {
       const nums = [...new Set(at.map(i => x.plan[i].pass))].sort((a, b) => a - b), next = nums.at(-1) + 1;
@@ -164,6 +164,7 @@ function FieldCosts(ctx) {
   const draw = () => { ctx.save(); ctx.render(); };
   const adjOf = () => { const p = makePlan(view.field); p.adj ||= {}; return p.adj[p.crop] ||= {}; };
   const lineOf = k => { const p = planOf(view.field), x = buildField(fp().crop(p.crop), p.adj?.[p.crop], fp().calc(fp().crop(p.crop)).cat, fp().kindOf); return [...x.plan, ...x.costs].find(l => l.k === k); };
+  const scaleOf = l => fp().rateIn(fp().calc({ plan: [{ prod: l.prod, rate: 0 }], costs: [] }).rows[0].p, l.kind).f;
   const cut = k => { const i = k.indexOf(":"); return i < 0 ? [k, ""] : [k.slice(0, i), k.slice(i + 1)]; };
   // Drops emptied groups, so a field with everything undone matches one that was never changed.
   const clean = () => { const p = planOf(view.field), a = p?.adj?.[p.crop]; if (!a) return; for (const g in a) if (a[g] == null || (typeof a[g] === "object" && !Object.keys(a[g]).length)) delete a[g]; if (!Object.keys(a).length) delete p.adj[p.crop]; };
@@ -173,10 +174,12 @@ function FieldCosts(ctx) {
     clean();
   }
   function setValue(k, text) {
-    const v = text.trim() === "" ? null : Math.max(0, +text || 0);
+    let v = text.trim() === "" ? null : Math.max(0, +text || 0);
     if (k === "acres") { makePlan(view.field).acres = v; return; }
     if (k.startsWith("name:")) { const r = adjOf().addCosts?.find(c => "addcost:" + c.id === k.slice(5)); if (r) r.name = text; return; }
-    const l = lineOf(k), a = adjOf(), [g, id] = cut(k);
+    const l = lineOf(k), a = adjOf(), [g, id] = cut(k), f = l?.rate != null ? scaleOf(l) : 1;
+    // What's typed can be in ounces; what's saved is in the product's own unit.
+    if (v != null && l?.main != null && fp().shownRate(l.main, f) === v) v = l.main; else if (v != null) v /= f;
     if (g === "addprod") { const r = a.addProds?.find(r => r.id === id); if (r) r.rate = v ?? 0; return; }
     if (g === "addcost") { const r = a.addCosts?.find(r => r.id === id); if (r) r.perAc = v ?? 0; return; }
     // Blank, or the same number as the Inputs page, goes back to following it.
@@ -213,7 +216,7 @@ function FieldCosts(ctx) {
     if (d.pi) return setTimeout(refresh); // shows the Inputs page number again in a box left blank
     if (d.fc === "year") view.year = +el.value; else if (d.fc === "farmer") view.farmer = el.value; else if (d.fc === "field") view.field = el.value;
     else if (d.fc === "crop") { makePlan(view.field).crop = el.value; return draw(); }
-    else if (d.fc === "addprod") { const r = adjOf().addProds?.find(r => "addprod:" + r.id === d.k); if (r) r.prod = el.value; draw(); return focusOn(d.k); }
+    else if (d.fc === "addprod") { const r = adjOf().addProds?.find(r => "addprod:" + r.id === d.k); if (r) { const shown = (+r.rate || 0) * scaleOf(r); r.prod = el.value; r.rate = shown / scaleOf(r); } draw(); return focusOn(d.k); }
     else if (d.fc === "topass") { toPass(d.k, +el.value); draw(); return [...page.querySelectorAll(".topass")].find(s => s.dataset.k === d.k)?.focus(); }
     else return;
     ctx.render();
