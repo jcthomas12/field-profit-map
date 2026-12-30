@@ -128,7 +128,7 @@ function FieldCosts(ctx) {
     const nutLine = at => nuts(at).list.map(([n, v]) => `<b>${n}</b> ${num(v, 1)}`).join(" · ");
     const nutTable = at => {
       const { list, missing } = nuts(at);
-      return `${list.length ? `<h3>Actual nutrients applied</h3><table><thead><tr><th>Nutrient</th><th>lb per acre</th><th>Whole field</th></tr></thead><tbody>${list.map(([n, v]) => `<tr><td>${n}</td><td>${num(v, 1)}</td><td>${acres ? `${num(v * acres)} lb` : "Needs acres"}</td></tr>`).join("")}</tbody></table>` : ""}
+      return `${list.length ? `<h3>Actual nutrients applied</h3><table><thead><tr><th>Nutrient</th><th>lb per acre</th></tr></thead><tbody>${list.map(([n, v]) => `<tr><td>${n}</td><td>${num(v, 1)}</td></tr>`).join("")}</tbody></table>` : ""}
         ${missing.map(([name, needs]) => `<p class="note"><span class="soon">Not counted:</span> ${esc(name)} needs ${needs}${needs.startsWith("to be") ? "" : `. Add it in the <a href="#inputs">Fertilizer list on Inputs</a>`}.</p>`).join("")}`;
     };
     // Passes are shown as 1, 2, 3 in order, even after one between them is emptied.
