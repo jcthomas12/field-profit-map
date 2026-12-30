@@ -47,6 +47,11 @@ function tidy(data) {
     farm.ops = farm.ops.map(o => moved.has(o.fieldId) ? { ...o, fieldId: moved.get(o.fieldId) } : o)
       .filter(o => { const k = [o.fieldId, o.year, o.kind, o.what].join("_"); if (seen.has(k)) return false; seen.add(k); o.id = k; return true; });
   }
+  if (moved.size && farm.plans) {
+    const has = new Set();
+    farm.plans = farm.plans.map(p => moved.has(p.fieldId) ? { ...p, fieldId: moved.get(p.fieldId) } : p)
+      .filter(p => { const k = p.fieldId + "_" + p.year; if (has.has(k)) return false; has.add(k); p.id = k; return true; });
+  }
   const recs = new Map();
   for (const r of [...farm.recs].sort((a, b) => a.id < b.id ? -1 : 1)) {
     r.fieldId = moved.get(r.fieldId) || r.fieldId;
