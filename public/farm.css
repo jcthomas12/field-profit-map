@@ -129,3 +129,4 @@ body{background:var(--navy)}
 .pass{border-left:3px solid var(--line);padding:2px 0 4px 12px;margin:8px 0}.pass h3{display:flex;justify-content:space-between;gap:8px;margin:4px 0 0}.pass .note{font-weight:400}
 .chemsort{display:flex;align-items:center;gap:8px;margin:4px 0 8px}.chemsort label{margin:0}.chemsort select{width:auto}
 .chemgrp th{color:var(--ink);font-weight:800;padding-top:16px}.cropsel{min-width:130px;text-align:left}.cropsel summary{cursor:pointer;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);white-space:normal;font-size:15px}.cropsel label{display:flex;align-items:center;gap:8px;min-height:36px;margin:0;color:var(--ink);font-size:15px}
+.nuts{border-top:1px solid var(--line);margin-top:8px;padding-bottom:6px}.nuts h3{margin:12px 0 2px}.lbgal{margin:4px 0 0;font-size:12px}.lbgal[hidden]{display:none}.pass>.note:empty{display:none}
