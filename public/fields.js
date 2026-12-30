@@ -119,12 +119,24 @@ function FieldCosts(ctx) {
     const kpis = wrap("kpis", "kpis", kpi("Cost per acre", usd(calc.total, 2)) + kpi("Field total", acres ? usd(calc.total * acres) : "Needs acres") + kpi("Break-even yield", x.price > 0 ? `${num(calc.total / x.price, 1)} bu` : "Needs price")
       + kpi("Compared to Inputs page", Math.abs(diff) < .005 ? "Same" : `${diff > 0 ? "+" : "−"}${usd(Math.abs(diff), 2)}/ac`));
     const prodRow = (r, i, move = "") => `<div class="prow${r.changed || r.moved || r.own ? " mine" : ""}"><div class="ptop">${r.own ? `<select data-fc="addprod" data-k="${esc(r.k)}" aria-label="Product">${fp().options(r.prod, r.kind, crop)}</select>` : `<b>${esc(r.prod)}</b>`}${move}</div><input type="number" step="any" min="0" inputmode="decimal" data-pi="${esc(r.k)}" value="${fp().shownRate(r.rate, rateOf(r, i).f)}" aria-label="${esc(r.prod || "Product")} rate per acre"><span class="note">${esc(rateOf(r, i).unit)}/ac</span><span data-out="c:${esc(r.k)}">${byRow(i).p || !r.prod ? usd(byRow(i).cost, 2) : `<span class="bad">No price</span>`}</span><button class="x" data-fc="del" data-k="${esc(r.k)}" aria-label="Remove ${esc(r.prod || "product")}">×</button>${wrap("note full", "n:" + r.k, lineNote(r, `${+fp().shownRate(r.main, rateOf(r, i).f).toFixed(2)} ${esc(rateOf(r, i).unit)}/ac`))}</div>`;
+    // Actual nutrients from the fertilizer rows given: lb/ac of each, and the products that can't be counted yet.
+    const nuts = at => {
+      const lb = fp().nutrients.map(() => 0), missing = new Map();
+      for (const i of at) { const p = byRow(i).p, r = x.plan[i]; if (!r.prod || !r.rate) continue; const n = p && fp().nutOf(p, r.rate); if (n) n.forEach((v, j) => lb[j] += v); else missing.set(r.prod, p ? fp().nutNeeds(p) : "to be in Product prices"); }
+      return { list: fp().nutrients.map((name, j) => [name, lb[j]]).filter(([, v]) => v > 0), missing: [...missing] };
+    };
+    const nutLine = at => nuts(at).list.map(([n, v]) => `<b>${n}</b> ${num(v, 1)}`).join(" · ");
+    const nutTable = at => {
+      const { list, missing } = nuts(at);
+      return `${list.length ? `<h3>Actual nutrients applied</h3><table><thead><tr><th>Nutrient</th><th>lb per acre</th></tr></thead><tbody>${list.map(([n, v]) => `<tr><td>${n}</td><td>${num(v, 1)}</td></tr>`).join("")}</tbody></table>` : ""}
+        ${missing.map(([name, needs]) => `<p class="note"><span class="soon">Not counted:</span> ${esc(name)} needs ${needs}${needs.startsWith("to be") ? "" : `. Add it in the <a href="#inputs">Fertilizer list on Inputs</a>`}.</p>`).join("")}`;
+    };
     // Passes are shown as 1, 2, 3 in order, even after one between them is emptied.
     const passes = (kind, at, add) => {
       const nums = [...new Set(at.map(i => x.plan[i].pass))].sort((a, b) => a - b), next = nums.at(-1) + 1;
       const move = r => at.length < 2 ? "" : `<select class="topass" data-fc="topass" data-k="${esc(r.k)}" aria-label="Pass for ${esc(r.prod || "this product")}">${nums.map((n, j) => `<option value="${n}"${n === r.pass ? " selected" : ""}>Pass ${j + 1}</option>`).join("")}<option value="${next}">New pass</option></select>`;
-      return nums.map((n, j) => { const own = at.filter(i => x.plan[i].pass === n); return `<div class="pass"><h3><span>Pass ${j + 1}</span><span class="note" data-out="p:${kind}:${n}">${usd(own.reduce((a, i) => a + byRow(i).cost, 0), 2)}/ac</span></h3>${own.map(i => prodRow(x.plan[i], i, move(x.plan[i]))).join("")}<div class="btns"><button data-fc="newprod" data-kind="${kind}" data-pass="${n}">${add}</button></div></div>`; }).join("")
-        + `<div class="btns"><button data-fc="newprod" data-kind="${kind}" data-pass="${next}">Add another pass</button></div>`;
+      return nums.map((n, j) => { const own = at.filter(i => x.plan[i].pass === n); return `<div class="pass"><h3><span>Pass ${j + 1}</span><span class="note" data-out="p:${kind}:${n}">${usd(own.reduce((a, i) => a + byRow(i).cost, 0), 2)}/ac</span></h3>${kind === "fert" ? wrap("note", `u:${n}`, nutLine(own)) : ""}${own.map(i => prodRow(x.plan[i], i, move(x.plan[i]))).join("")}<div class="btns"><button data-fc="newprod" data-kind="${kind}" data-pass="${n}">${add}</button></div></div>`; }).join("")
+        + `<div class="btns"><button data-fc="newprod" data-kind="${kind}" data-pass="${next}">Add another pass</button></div>` + (kind === "fert" ? wrap("nuts", "nuts", nutTable(at)) : "");
     };
     const sections = Object.entries(fp().kinds).map(([kind, [name, add]]) => {
       const at = x.plan.map((r, i) => r.kind === kind ? i : -1).filter(i => i >= 0);
