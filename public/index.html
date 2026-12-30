@@ -87,9 +87,9 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
   <div class="cols" id="cropCols"></div>
   <div class="card">
     <h2>Product prices</h2>
-    <p class="note">List the seed, fertilizer and chemical products you buy. When you load a seeding or as-applied operation, any product named here is priced spot by spot from the applied rate. Example: P1185 at $300 per 80,000 seeds, 46-0-0 Urea at $0.30 per lb, Glyphosate at $22 per gal.</p>
-    <div class="scroll"><table class="ptab"><thead><tr><th>Product name</th><th>Cost line</th><th>Price $</th><th>per this many units</th><th>Unit</th><th>Analysis</th><th>Per lb of actual nutrient</th><th></th></tr></thead><tbody id="prodRows"></tbody></table></div>
-    <div class="btns"><button id="addProd">Add product</button><a href="#map"><button class="pri">Back to map</button></a></div>
+    <p class="note">List the fertilizer, seed, chemicals and other products you buy. Tap a heading to fold it up. When you load a seeding or as-applied operation, any product named here is priced spot by spot from the applied rate. Example: P1185 at $300 per 80,000 seeds, 46-0-0 Urea at $0.30 per lb, Glyphosate at $22 per gal.</p>
+    <div id="prodRows"></div>
+    <div class="btns"><a href="#map"><button class="pri">Back to map</button></a></div>
   </div>
 </section>
 <div class="wrap" id="mapPage" hidden>
@@ -245,7 +245,7 @@ function note(t){const d=document.createElement("div");d.className="msg";d.textC
 
 // ---------- layer UI ----------
 function renderLayers(){
-  const cats=[...new Set(Object.values(S.crops).flatMap(c=>c.costs.map(x=>x.name)))];
+  const cats=catList(...S.prods.map(p=>p.cat));
   $("layers").innerHTML=layers.map(L=>`<div class="layer" data-id="${L.id}">
    <b>${esc(L.name)}</b><span class="note">${L.pts.length.toLocaleString()} points</span>
    <div class="grid2"><div><label>Use as</label><select data-k="role"><option value="yield"${L.role==="yield"?" selected":""}>Yield</option><option value="input"${L.role==="input"?" selected":""}>Rate layer (cost)</option><option value="ignore"${L.role==="ignore"?" selected":""}>Ignore</option></select></div>
@@ -275,18 +275,30 @@ function linesOf(x,cat=planCalc(x).cat){const out=[],seen=new Set();for(const c 
 const totOf=x=>linesOf(x).reduce((a,c)=>a+c.perAc,0);
 let othersOpen=false;
 // Products per acre fold up by kind. A row stays in the section it was added in; older rows go by their product's cost line.
-const KINDS={fert:["Fertilizer","Add fertilizer"],herb:["Herbicides","Add herbicide"],rest:["Seed and other","Add product"]};
-const kindOfCat=c=>/fert/i.test(c)?"fert":/chem|herb|spray|pest|fung|insect/i.test(c)?"herb":"rest";
-const kindOf=r=>KINDS[r.kind]?r.kind:kindOfCat(prodBy(r.prod)?.cat||"");
+const KINDS={fert:["Fertilizer","Add fertilizer"],seed:["Seed","Add seed"],herb:["Herbicides","Add herbicide"],rest:["Other","Add product"]};
+// The Product prices lists, one per kind, and what a new product in each starts with.
+const PRICES={fert:{name:"Fertilizer",col:"Product name",add:"Add fertilizer",eg:"e.g. Urea 46-0-0",per:2000,unit:"lb"},seed:{name:"Seed varieties",col:"Variety",add:"Add seed variety",eg:"e.g. P1185",per:80000,unit:"seeds"},
+  herb:{name:"Chemicals",col:"Product name",add:"Add chemical",eg:"e.g. Glyphosate",per:1,unit:"gal"},rest:{name:"Other",col:"Product name",add:"Add other product",eg:"e.g. Inoculant",per:1,unit:"units"}};
+// Which lists are unfolded is remembered on this device.
+let pricesOpen=new Set(["fert"]);try{const o=JSON.parse(localStorage.getItem("fpm-open"));if(Array.isArray(o))pricesOpen=new Set(o)}catch(e){}
+const keepOpen=()=>{try{localStorage.setItem("fpm-open",JSON.stringify([...pricesOpen]))}catch(e){}};
+// Cost lines to choose from. "Other" is always there: a product under it is added to a crop's costs instead of replacing one of its lines.
+const catList=(...also)=>[...new Set([...Object.values(S.crops).flatMap(c=>c.costs.map(x=>x.name)),"Other",...also.filter(Boolean)])];
+const catFor=kind=>kind==="rest"?"Other":catList().find(c=>kindOfCat(c)===kind)||{fert:"Fertilizer",seed:"Seed",herb:"Chemicals"}[kind];
+const kindOfCat=c=>/fert/i.test(c)?"fert":/chem|herb|spray|pest|fung|insect/i.test(c)?"herb":/seed/i.test(c)?"seed":"rest";
+// Seed used to share a section with other products, so a row saved as "rest" is seed if its product is.
+const kindOf=r=>{const c=kindOfCat(prodBy(r.prod)?.cat||"");return KINDS[r.kind]&&!(r.kind==="rest"&&c==="seed")?r.kind:c};
 const opt=(p,sel)=>`<option${p.name===sel?" selected":""}>${esc(p.name)}</option>`;
 const opts=(sel,kind)=>{const own=S.prods.filter(p=>kindOfCat(p.cat||"")===kind),more=S.prods.filter(p=>!own.includes(p));
   return`<option value="">Choose product</option>`+own.map(p=>opt(p,sel)).join("")+(more.length?`<optgroup label="Other products">${more.map(p=>opt(p,sel)).join("")}</optgroup>`:"")};
 const plansOpen=new Set();
 const kindSum=(x,pc,kind)=>{const at=x.plan.map((r,i)=>kindOf(r)===kind?i:-1).filter(i=>i>=0);return at.length?`${at.length} product${at.length>1?"s":""} · ${fmt$(at.reduce((a,i)=>a+pc.rows[i].cost,0),2)}/ac`:"None yet"};
-function renderCosts(){
+// Products whose cost line isn't one of the crop's, such as "Other".
+const looseRows=(x,pc)=>linesOf(x,pc.cat).filter(l=>l.fromPlan&&!x.costs.some(c=>c.name===l.name)).map(l=>`<div class="crow"><span>${esc(l.name)}</span><div class="money"><input type="number" disabled value="${l.perAc.toFixed(2)}" title="From products per acre" aria-label="${esc(l.name)} per acre"></div></div>`).join("");
+function renderCosts(typing){
   const Y=curY(),c=Y?Y.crop:S.tab,cp=S.crops[c],tot=totOf(cp);
   $("priceSum").innerHTML=`${Y?`${esc(Y.name)} uses <b>${esc(labelOf(c))}</b>`:`<b>${esc(labelOf(c))}</b>`}: ${fmt$(cp.price,2)}/bu, ${fmt$(tot)}/ac in costs (break-even ${cp.price>0?fmt(tot/cp.price,0):"–"} bu/ac).`;
-  if(document.activeElement&&$("inputsPage").contains(document.activeElement))return;
+  if(!typing&&document.activeElement&&$("inputsPage").contains(document.activeElement))return;
   const cardOf=k=>{const x=S.crops[k],pc=planCalc(x),slot=SLOTS.includes(k),on=Y&&Y.crop===k?' <span class="note">(current map)</span>':"";
     const head=slot?`<label for="nm_${k}">Crop ${k.slice(1)}${on}</label><input type="text" id="nm_${k}" class="cname" data-f="cropName" value="${esc(x.name)}" placeholder="Type a crop name" autocomplete="off">`:`<h2>${labelOf(k)}${on}</h2>`;
     if(slot&&!x.name.trim())return`<div class="card slot" data-crop="${k}">${head}</div>`;
@@ -295,10 +307,10 @@ function renderCosts(){
     <h3>Products per acre</h3>
     ${Object.entries(KINDS).map(([kind,[name,add]])=>`<details class="plan" data-kind="${kind}"${plansOpen.has(k+kind)?" open":""}><summary><b>${name}</b><span class="note" data-ksum="${kind}">${kindSum(x,pc,kind)}</span></summary>
       ${x.plan.map((r,i)=>{if(kindOf(r)!==kind)return"";const p=prodBy(r.prod);return`<div class="prow"><select data-pf="prod" data-p="${i}" aria-label="Product">${opts(r.prod,kind)}</select><input type="number" step="any" min="0" data-pf="rate" data-p="${i}" value="${r.rate}" aria-label="Rate per acre"><span class="note" data-unit="${i}">${esc(p?(isLb(p)?"lb":p.unit||"units"):"")}/ac</span><span data-pc="${i}">${fmt$(pc.rows[i].cost,2)}</span><button class="x" data-delplan="${i}" aria-label="Remove">×</button></div>`}).join("")}
-      ${S.prods.some(p=>kindOfCat(p.cat||"")===kind)||kind==="rest"?"":`<p class="note">To list your ${name.toLowerCase()} here, add them to Product prices at the bottom of the page with ${kind==="herb"?"Chemicals":"Fertilizer"} as the cost line.</p>`}
+      ${S.prods.some(p=>kindOfCat(p.cat||"")===kind)||kind==="rest"?"":`<p class="note">To list your ${name.toLowerCase()} here, add them under Product prices, ${PRICES[kind].name} at the bottom of the page.</p>`}
       <div class="btns"><button data-addplan="${kind}">${add}</button></div>
       ${kind==="fert"?`<div class="note" data-nut>${nutText(pc.nut)}</div>${x.plan.some(r=>{const p=prodBy(r.prod);return p&&anal(p)?.[0]>0})?'<p class="note">Got a variable-rate N map for a field? Load it on the map page (Ops Center prescription or Rx shapefile) and set its Product to the N product here. That field then uses the prescribed rate spot by spot; other fields use the flat rate.</p>':""}`:""}</details>`).join("")}
-    <h3>Costs per acre</h3>${x.costs.map((c,i)=>{const fromPlan=pc.cat[c.name]!=null;return`<div class="crow"><input type="text" data-f="name" data-i="${i}" value="${esc(c.name)}" aria-label="Cost name"><div class="money"><input type="number" step="1" data-f="perAc" data-i="${i}" value="${fromPlan?pc.cat[c.name].toFixed(2):c.perAc}"${fromPlan?' disabled title="From products per acre"':""} aria-label="${esc(c.name)} per acre"></div><button class="x" data-del="${i}" aria-label="Remove ${esc(c.name)}">×</button></div>`}).join("")}
+    <h3>Costs per acre</h3>${x.costs.map((c,i)=>{const fromPlan=pc.cat[c.name]!=null;return`<div class="crow"><input type="text" data-f="name" data-i="${i}" value="${esc(c.name)}" aria-label="Cost name"><div class="money"><input type="number" step="1" data-f="perAc" data-i="${i}" value="${fromPlan?pc.cat[c.name].toFixed(2):c.perAc}"${fromPlan?' disabled title="From products per acre"':""} aria-label="${esc(c.name)} per acre"></div><button class="x" data-del="${i}" aria-label="Remove ${esc(c.name)}">×</button></div>`}).join("")}<div data-loose>${looseRows(x,pc)}</div>
     <p class="note">${Object.keys(pc.cat).length?`Dashed lines are totals from the products above.`:""}</p>
     <div class="btns"><button data-add>Add cost line</button></div>
     <div class="tot"><span>Total</span><span data-tot>${fmt$(totOf(x))}/ac</span></div><div class="note" data-be>Break-even yield ${x.price>0?fmt(totOf(x)/x.price,1):"–"} bu/ac</div></div>`};
@@ -314,6 +326,7 @@ function refreshCards(){for(const card of $("cropCols").querySelectorAll("[data-
   for(const e of card.querySelectorAll("[data-ksum]"))e.textContent=kindSum(x,pc,e.dataset.ksum);
   card.querySelector("[data-nut]").innerHTML=nutText(pc.nut);
   x.costs.forEach((c,i)=>{const e=card.querySelector(`input[data-f=perAc][data-i="${i}"]`);if(!e)return;const fp=pc.cat[c.name]!=null;e.disabled=fp;if(fp)e.value=pc.cat[c.name].toFixed(2)});
+  card.querySelector("[data-loose]").innerHTML=looseRows(x,pc);
   const t=totOf(x);card.querySelector("[data-tot]").textContent=fmt$(t)+"/ac";card.querySelector("[data-be]").textContent=`Break-even yield ${x.price>0?fmt(t/x.price,1):"–"} bu/ac`}
   const Y=curY(),c=Y?Y.crop:S.tab,cp=S.crops[c],tot=totOf(cp);$("priceSum").innerHTML=`${Y?`${esc(Y.name)} uses <b>${esc(labelOf(c))}</b>`:`<b>${esc(labelOf(c))}</b>`}: ${fmt$(cp.price,2)}/bu, ${fmt$(tot)}/ac in costs (break-even ${cp.price>0?fmt(tot/cp.price,0):"–"} bu/ac).`}
 const codeOf=n=>(String(n).match(/\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2,3}/)||[""])[0];
@@ -328,15 +341,18 @@ function actual(p){const a=String(p.analysis??codeOf(p.name)).split("-").map(Num
   return out}
 function nPrice(){let best=null;for(const q of S.prods){const a=String(q.analysis??codeOf(q.name)).split("-").map(Number);if(a.length<3||a.some(isNaN)||!(a[0]>0)||a.slice(1).some(v=>v>0)||!(q.per>0)||(q.unit&&!/^\s*(lb|pound)/i.test(q.unit)))continue;const v=q.price/q.per/(a[0]/100);if(best==null||v<best)best=v}return best}
 function renderProds(){
-  const cats=[...new Set(Object.values(S.crops).flatMap(c=>c.costs.map(x=>x.name)))];
-  $("prodRows").innerHTML=S.prods.map((p,i)=>`<tr data-i="${i}"><td><input type="text" data-f="name" value="${esc(p.name)}" placeholder="e.g. P1185" aria-label="Product name"></td>
-    <td><select data-f="cat">${cats.map(c=>`<option${c===p.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></td>
+  const row=(p,i,kind)=>`<tr data-i="${i}"><td><input type="text" data-f="name" value="${esc(p.name)}" placeholder="${PRICES[kind].eg}" aria-label="Product name"></td>
+    <td><select data-f="cat" aria-label="Cost line">${catList(p.cat).map(c=>`<option${c===p.cat?" selected":""}>${esc(c)}</option>`).join("")}</select></td>
     <td><div class="money"><input type="number" step="0.01" data-f="price" value="${p.price}" aria-label="Price"></div></td>
     <td><input type="number" data-f="per" value="${p.per}" aria-label="Units per price"></td>
     <td><input type="text" data-f="unit" value="${esc(p.unit||"")}" placeholder="seeds, lb, gal" aria-label="Unit"></td>
-    <td><input type="text" data-f="analysis" value="${esc(p.analysis??codeOf(p.name))}" placeholder="N-P-K-S" aria-label="Analysis" style="min-width:110px"></td>
-    <td class="act">${actual(p)}</td>
-    <td><button class="x" data-del aria-label="Remove product">×</button></td></tr>`).join("")||`<tr><td colspan="8" class="note">No products yet.</td></tr>`;
+    ${kind==="fert"?`<td><input type="text" data-f="analysis" value="${esc(p.analysis??codeOf(p.name))}" placeholder="N-P-K-S" aria-label="Analysis" style="min-width:110px"></td>
+    <td class="act">${actual(p)}</td>`:""}
+    <td><button class="x" data-del aria-label="Remove product">×</button></td></tr>`;
+  $("prodRows").innerHTML=Object.entries(PRICES).map(([kind,L])=>{const at=S.prods.map((p,i)=>kindOfCat(p.cat||"")===kind?i:-1).filter(i=>i>=0);
+    return`<details class="plan" data-prices="${kind}"${pricesOpen.has(kind)?" open":""}><summary><b>${L.name}</b><span class="note">${at.length?at.length+" listed":"None yet"}</span></summary>
+    ${at.length?`<div class="scroll"><table class="ptab"><thead><tr><th>${L.col}</th><th>Cost line</th><th>Price $</th><th>per this many units</th><th>Unit</th>${kind==="fert"?"<th>Analysis</th><th>Per lb of actual nutrient</th>":""}<th></th></tr></thead><tbody>${at.map(i=>row(S.prods[i],i,kind)).join("")}</tbody></table></div>`:""}
+    <div class="btns"><button data-addprice="${kind}">${L.add}</button></div></details>`}).join("");
 }
 $("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data-crop]")?.dataset.crop,f=el.dataset.f;if(!k||!f)return;const x=S.crops[k];
   if(f==="cropName")x.name=el.value;else if(f==="price")x.price=+el.value||0;else if(f==="perAc")x.costs[el.dataset.i].perAc=+el.value||0;else if(f==="name")x.costs[el.dataset.i].name=el.value;
@@ -360,10 +376,11 @@ $("cropCols").addEventListener("click",e=>{const k=e.target.closest("[data-crop]
   else if(e.target.hasAttribute("data-addplan")){x.plan.push({prod:"",rate:0,kind:e.target.dataset.addplan})}else if(e.target.dataset.delplan!=null){x.plan.splice(+e.target.dataset.delplan,1)}else return;
   save();document.activeElement.blur();renderCosts();renderLayers();renderProds();compute();
   if(e.target.dataset.addplan)$("cropCols").querySelector(`[data-crop="${k}"] select[data-p="${x.plan.length-1}"]`)?.focus()});
-$("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]"),f=e.target.dataset.f;if(!tr||!f)return;const p=S.prods[tr.dataset.i];p[f]=(f==="price"||f==="per")?(+e.target.value||0):e.target.value;if(f==="per"&&p.per<=0)p.per=1;save();$("prodRows").querySelectorAll("tr[data-i]").forEach(r=>r.querySelector(".act").innerHTML=actual(S.prods[r.dataset.i]));applyProds();compute();refreshCards()});
-$("prodRows").addEventListener("change",e=>{if(e.target.dataset.f==="name"||e.target.dataset.f==="cat"){document.activeElement.blur();renderCosts()}});
+$("prodRows").addEventListener("input",e=>{const tr=e.target.closest("tr[data-i]"),f=e.target.dataset.f;if(!tr||!f)return;const p=S.prods[tr.dataset.i];p[f]=(f==="price"||f==="per")?(+e.target.value||0):e.target.value;if(f==="per"&&p.per<=0)p.per=1;save();$("prodRows").querySelectorAll("tr[data-i]").forEach(r=>{const a=r.querySelector(".act");if(a)a.innerHTML=actual(S.prods[r.dataset.i])});applyProds();compute();refreshCards()});
+$("prodRows").addEventListener("change",e=>{if(e.target.dataset.f==="name"||e.target.dataset.f==="cat"){const cat=e.target.dataset.f==="cat";setTimeout(()=>{if(cat){document.activeElement?.blur?.();const p=S.prods[e.target.closest("tr")?.dataset.i];if(p){pricesOpen.add(kindOfCat(p.cat));keepOpen()}renderProds();renderCosts()}else renderCosts(true)})}});
 $("prodRows").addEventListener("click",e=>{if(!e.target.hasAttribute("data-del"))return;S.prods.splice(+e.target.closest("tr").dataset.i,1);save();renderProds();renderCosts();compute()});
-$("addProd").onclick=()=>{S.prods.push({name:"",cat:"Seed",price:0,per:1,unit:""});save();renderProds();$("prodRows").querySelector("tr:last-child input").focus()};
+$("prodRows").addEventListener("click",e=>{const kind=e.target.dataset.addprice;if(!kind)return;const L=PRICES[kind];S.prods.push({name:"",cat:catFor(kind),price:0,per:L.per,unit:L.unit});save();renderProds();$("prodRows").querySelector(`tr[data-i="${S.prods.length-1}"] input`)?.focus()});
+$("prodRows").addEventListener("toggle",e=>{const k=e.target.dataset.prices;if(!k)return;e.target.open?pricesOpen.add(k):pricesOpen.delete(k);keepOpen()},true);
 // A rate layer whose name mentions a listed product takes that product's price.
 const rxEsc=t=>t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 // Matches "Urea 46-0-0" to an operation named "46-0-0 Urea" or "Urea": by analysis code, by full name, or by the words before the code.
@@ -418,7 +435,7 @@ function compute(){
         for(let ix=Math.floor(x0);ix<=x1;ix++)for(let iy=Math.floor(y0);iy<=y1;iy++){const c=cells.get(ix+","+iy);if(!c||c.r[L.id]!=null)continue;if(inside(ix+.5,iy+.5,R2)){c.r[L.id]=v;sum+=v;n++}}}}
     layerMean[L.id]=n?sum/n:null}
   const byCat={};for(const L of inputs)if(layerMean[L.id]!=null)(byCat[L.cat]=byCat[L.cat]||[]).push(L);
-  const CP=S.crops[Y.crop]||S.crops.corn;const lines=linesOf(CP),price=CP.price,cellAc=s*s/4046.856,out=[];
+  const CP=S.crops[Y.crop]||S.crops.corn;const lines=linesOf(CP);for(const n in byCat)if(!lines.some(l=>l.name===n))lines.push({name:n,perAc:0});const price=CP.price,cellAc=s*s/4046.856,out=[];
   // With a yield map the guess becomes the field's average, so good and poor spots keep their pattern. Without one it's flat.
   let real=0;for(const c of cells.values())real+=c.y/c.n/cells.size;
   for(const c of cells.values()){

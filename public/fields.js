@@ -19,8 +19,8 @@ function buildField(main, adj = {}, covered = {}, kindOf = () => "rest") {
     plan.push({ k: "prod:" + k, prod: r.prod, kind: kindOf(r), rate: o?.rate ?? (+r.rate || 0), main: +r.rate || 0, changed: o?.rate != null });
   }
   // Numbers changed here stay even if the line is later taken off the Inputs page.
-  for (const [k, o] of Object.entries(adj.prods || {})) if (!seen.has(k) && o.rate != null) plan.push({ k: "prod:" + k, prod: o.prod, kind: o.kind, rate: o.rate, changed: true, gone: true });
-  for (const a of adj.addProds || []) plan.push({ k: "addprod:" + a.id, prod: a.prod, kind: a.kind, rate: +a.rate || 0, own: true });
+  for (const [k, o] of Object.entries(adj.prods || {})) if (!seen.has(k) && o.rate != null) plan.push({ k: "prod:" + k, prod: o.prod, kind: kindOf(o), rate: o.rate, changed: true, gone: true });
+  for (const a of adj.addProds || []) plan.push({ k: "addprod:" + a.id, prod: a.prod, kind: a.kind === "rest" ? kindOf(a) : a.kind, rate: +a.rate || 0, own: true });
   key = keyer(); seen.clear();
   for (const c of main.costs) {
     const k = key(c.name), o = adj.costs?.[k]; seen.add(k);
@@ -71,9 +71,10 @@ function renameIn(plans, { crop, from, to, prod }) {
 // The two pages. ctx gives them the dashboard's data and helpers (see farm.js).
 function FieldCosts(ctx) {
   const { esc, num, usd, kpi, empty, uid, page } = ctx, fp = () => window.fieldProfit;
+  const NONE = "-"; // the choice for fields without a farmer
   // Inputs for next year's crop are usually worked out once this year's harvest is in.
-  const now = new Date(), thisYear = now.getFullYear(), view = { year: thisYear + (now.getMonth() >= 9 ? 1 : 0), field: "", open: new Set() };
-  const plans = () => ctx.data().plans, fields = () => ctx.fieldsIn(view.year), planOf = id => plans().find(p => p.fieldId === id && p.year === view.year);
+  const now = new Date(), thisYear = now.getFullYear(), view = { year: thisYear + (now.getMonth() >= 9 ? 1 : 0), field: "", farmer: "", open: new Set() };
+  const plans = () => ctx.data().plans, allFields = () => ctx.fieldsIn(view.year), fields = () => allFields().filter(f => !view.farmer || (view.farmer === NONE ? !f.farmer : f.farmer === view.farmer)), planOf = id => plans().find(p => p.fieldId === id && p.year === view.year);
   const recsOf = id => ctx.data().recs.filter(r => r.fieldId === id && r.year === view.year);
   const usualAcres = (f, crop) => recsOf(f.id).filter(r => fp().cropKey(r.crop) === crop).reduce((a, r) => a + (+r.acres || 0), 0) || f.acres || 0;
   const makePlan = id => { let p = planOf(id); if (!p) plans().push(p = { id: `${id}_${view.year}`, fieldId: id, year: view.year, crop: "", acres: null, adj: {} }); return p; };
@@ -84,6 +85,14 @@ function FieldCosts(ctx) {
   const ready = () => fields().flatMap(f => { const p = planOf(f.id); return p?.crop && fp().crop(p.crop) ? [work(f, p)] : []; });
   const years = () => [...new Set([thisYear + 1, thisYear, view.year, ...plans().filter(p => p.crop).map(p => p.year)])].sort((a, b) => b - a);
   const yearSel = () => `<select data-fc="year" aria-label="Crop year">${years().map(y => `<option value="${y}"${y === view.year ? " selected" : ""}>${y} crop</option>`).join("")}</select>`;
+  // The farmer picked here applies to both pages.
+  function farmerSel() {
+    const all = allFields(), names = [...new Set(all.map(f => f.farmer).filter(Boolean))].sort((a, b) => a.localeCompare(b)), blank = all.some(f => !f.farmer);
+    if (view.farmer && !(view.farmer === NONE ? blank && names.length : names.includes(view.farmer))) view.farmer = "";
+    if (!all.length) return "";
+    const pick = names.length ? `<select data-fc="farmer" aria-label="Farmer"><option value="">All farmers</option>${[...names.map(n => [n, n]), ...(blank ? [[NONE, "No farmer set"]] : [])].map(([v, n]) => `<option value="${esc(v)}"${v === view.farmer ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>` : "";
+    return pick + (blank ? `<button data-act="setfarmers">Set farmers</button>` : "");
+  }
   const unit = p => p ? (fp().isLb(p) ? "lb" : p.unit || "units") : "";
   const wrap = (cls, name, html) => `<div class="${cls}" data-out="${esc(name)}">${html}</div>`;
 
@@ -93,9 +102,9 @@ function FieldCosts(ctx) {
     return l.changed ? `Changed here. Inputs page: ${was} <button class="link" data-fc="reset" data-k="${esc(l.k)}">Use that</button>` : "";
   }
   function fieldsPage() {
-    const list = fields();
+    const farmer = farmerSel(), list = fields();
     if (!list.some(f => f.id === view.field)) view.field = (list.find(f => planOf(f.id)?.crop) || list[0])?.id || "";
-    const head = `<div class="phead fbar">${yearSel()}${list.length ? `<select data-fc="field" aria-label="Field">${list.map(f => { const c = planOf(f.id)?.crop; return `<option value="${esc(f.id)}"${f.id === view.field ? " selected" : ""}>${esc(f.name)}${c ? ` (${esc(fp().label(c))})` : ""}</option>`; }).join("")}</select>` : ""}<div class="btns"><button data-fc="addfield">Add field</button></div></div>`;
+    const head = `<div class="phead fbar">${farmer}${yearSel()}${list.length ? `<select data-fc="field" aria-label="Field">${list.map(f => { const c = planOf(f.id)?.crop; return `<option value="${esc(f.id)}"${f.id === view.field ? " selected" : ""}>${esc(f.name)}${c ? ` (${esc(fp().label(c))})` : ""}</option>`; }).join("")}</select>` : ""}<div class="btns"><button data-fc="addfield">Add field</button></div></div>`;
     if (!list.length) return head + `<div class="card">${empty("No fields yet", "Add a field here, or pull them in from John Deere on Work progress. They're the same fields on both pages.")}</div>`;
     const f = list.find(f => f.id === view.field), p = planOf(f.id), crop = p?.crop || "", keys = fp().crops().map(c => c.key);
     if (crop && !keys.includes(crop)) keys.push(crop);
@@ -128,9 +137,10 @@ function FieldCosts(ctx) {
   }
 
   function totalsPage() {
+    const farmer = farmerSel();
     const all = ready(), T = addUp(all), left = fields().length - all.length, none = all.filter(w => !w.acres).length;
-    const head = `<div class="phead fbar">${yearSel()}</div>`;
-    if (!all.length) return head + `<div class="card">${empty(`No ${view.year} fields set up yet`, "Pick a crop for each field on the Fields page and their costs add up here.", `<a class="btn" href="#fields">Go to Fields</a>`)}</div>`;
+    const head = `<div class="phead fbar">${farmer}${yearSel()}</div>`;
+    if (!all.length) return head + `<div class="card">${empty(`No ${view.year} fields set up yet${view.farmer && view.farmer !== NONE ? ` for ${esc(view.farmer)}` : ""}`, "Pick a crop for each field on the Fields page and their costs add up here.", `<a class="btn" href="#fields">Go to Fields</a>`)}</div>`;
     const missing = T.prods.filter(p => !p.p).map(p => p.name), pc = v => T.total ? `${num(v / T.total * 100)}%` : "–", per = v => T.acres ? usd(v / T.acres, 2) : "–";
     const groups = Object.entries(fp().kinds).map(([k, [name]]) => [name, T.prods.filter(p => p.kind === k)]).filter(([, l]) => l.length);
     const cost = l => l.reduce((a, p) => a + p.cost, 0), pt = cost(T.prods), ot = cost(T.others);
@@ -182,7 +192,7 @@ function FieldCosts(ctx) {
   page.addEventListener("change", e => {
     const el = e.target, d = el.dataset;
     if (d.pi) return setTimeout(refresh); // shows the Inputs page number again in a box left blank
-    if (d.fc === "year") view.year = +el.value; else if (d.fc === "field") view.field = el.value;
+    if (d.fc === "year") view.year = +el.value; else if (d.fc === "farmer") view.farmer = el.value; else if (d.fc === "field") view.field = el.value;
     else if (d.fc === "crop") { makePlan(view.field).crop = el.value; return draw(); }
     else if (d.fc === "addprod") { const r = adjOf().addProds?.find(r => "addprod:" + r.id === d.k); if (r) r.prod = el.value; draw(); return focusOn(d.k); }
     else return;
@@ -203,7 +213,7 @@ function FieldCosts(ctx) {
     reset(el) { reset(el.dataset.k); draw(); },
     clear() { ctx.form({ title: "Undo all changes for this field?", intro: "Its prices, products and costs go back to matching the Inputs page. Its crop and acres stay.", fields: [], submit: "Undo changes", onSave: () => { const p = planOf(view.field); delete p.adj[p.crop]; } }); },
     fromwork() { for (const f of fields()) { const r = recsOf(f.id).sort((a, b) => (b.acres || 0) - (a.acres || 0))[0]; if (r && !planOf(f.id)?.crop) makePlan(f.id).crop = fp().cropKey(r.crop); } draw(); },
-    addfield() { ctx.form({ title: "Add a field", fields: [{ k: "name", label: "Field name", required: true }, { k: "acres", label: "Acres", type: "number" }], onSave: v => { if (!v.name) return "Enter a field name."; view.field = ctx.fieldNamed(v.name, v.acres, view.year).id; } }); },
+    addfield() { ctx.form({ title: "Add a field", fields: [{ k: "name", label: "Field name", required: true }, { k: "acres", label: "Acres", type: "number" }], onSave: v => { if (!v.name) return "Enter a field name."; const f = ctx.fieldNamed(v.name, v.acres, view.year); if (view.farmer && view.farmer !== NONE && !f.farmer) ctx.setFarmer(f, view.farmer); if (view.farmer && f.farmer !== view.farmer) view.farmer = ""; view.field = f.id; } }); },
     open(el) { view.field = el.dataset.id; location.hash = "#fields"; },
   };
   page.addEventListener("click", e => { const el = e.target.closest("button[data-fc]"); if (el) acts[el.dataset.fc]?.(el); });

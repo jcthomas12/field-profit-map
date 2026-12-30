@@ -1053,7 +1053,7 @@ page.addEventListener("change", e => {
 });
 
 // ---------- Field profit: Fields and Total costs (fields.js) ----------
-Object.assign(pages, FieldCosts({ esc, num, usd, uid, kpi, empty, form, page, fieldsIn, fieldNamed, data: () => D, save, render: () => render() }));
+Object.assign(pages, FieldCosts({ esc, num, usd, uid, kpi, empty, form, page, fieldsIn, fieldNamed, setFarmer, data: () => D, save, render: () => render() }));
 
 // ---------- routing ----------
 const tab = () => { const h = location.hash.slice(1); return pages[h] ? h : h === "map" || h === "inputs" ? "" : "home"; };
