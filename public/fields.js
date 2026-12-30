@@ -2,6 +2,7 @@
 // A field follows its crop on the Inputs page; only what's changed for that field is saved, in farm data as
 //   plans: [{ id: fieldId_year, fieldId, year, crop, acres, adj: { [crop]: { price, prods, costs, addProds, addCosts } } }]
 // prods and costs hold changes to lines that come from the Inputs page, by name: { rate | perAc } or { off: true }.
+// Fertilizer and herbicides can be split into passes: prods and addProds entries carry pass, a number from 1 (1 if missing).
 // addProds and addCosts are lines only this field has.
 "use strict";
 (root => {
@@ -16,11 +17,11 @@ function buildField(main, adj = {}, covered = {}, kindOf = () => "rest") {
     if (!r.prod) continue;
     const k = key(r.prod), o = adj.prods?.[k]; seen.add(k);
     if (o?.off) { off.push({ k: "prod:" + k, name: r.prod }); continue; }
-    plan.push({ k: "prod:" + k, prod: r.prod, kind: kindOf(r), rate: o?.rate ?? (+r.rate || 0), main: +r.rate || 0, changed: o?.rate != null });
+    plan.push({ k: "prod:" + k, prod: r.prod, kind: kindOf(r), rate: o?.rate ?? (+r.rate || 0), main: +r.rate || 0, pass: o?.pass || 1, changed: o?.rate != null, moved: (o?.pass || 1) > 1 });
   }
   // Numbers changed here stay even if the line is later taken off the Inputs page.
-  for (const [k, o] of Object.entries(adj.prods || {})) if (!seen.has(k) && o.rate != null) plan.push({ k: "prod:" + k, prod: o.prod, kind: kindOf(o), rate: o.rate, changed: true, gone: true });
-  for (const a of adj.addProds || []) plan.push({ k: "addprod:" + a.id, prod: a.prod, kind: a.kind === "rest" ? kindOf(a) : a.kind, rate: +a.rate || 0, own: true });
+  for (const [k, o] of Object.entries(adj.prods || {})) if (!seen.has(k) && o.rate != null) plan.push({ k: "prod:" + k, prod: o.prod, kind: kindOf(o), rate: o.rate, pass: o.pass || 1, changed: true, gone: true });
+  for (const a of adj.addProds || []) plan.push({ k: "addprod:" + a.id, prod: a.prod, kind: a.kind === "rest" ? kindOf(a) : a.kind, rate: +a.rate || 0, pass: a.pass || 1, own: true });
   key = keyer(); seen.clear();
   for (const c of main.costs) {
     const k = key(c.name), o = adj.costs?.[k]; seen.add(k);
@@ -32,7 +33,7 @@ function buildField(main, adj = {}, covered = {}, kindOf = () => "rest") {
   for (const [k, o] of Object.entries(adj.costs || {})) if (!seen.has(k) && o.perAc != null) costs.push({ k: "cost:" + k, name: o.name, perAc: o.perAc, changed: true, gone: true });
   for (const a of adj.addCosts || []) costs.push({ k: "addcost:" + a.id, name: a.name, perAc: +a.perAc || 0, own: true });
   return { price: adj.price ?? (+main.price || 0), mainPrice: +main.price || 0, plan, costs, off,
-    changes: (adj.price != null) + off.length + [...plan, ...costs].filter(x => x.changed || x.own).length };
+    changes: (adj.price != null) + off.length + [...plan, ...costs].filter(x => x.changed || x.moved || x.own).length };
 }
 
 // Adds up every field: products by name, other costs by line, and one row per field. fields: [{ acres, x, calc }]
@@ -71,7 +72,7 @@ function renameIn(plans, { crop, from, to, prod }) {
 // The two pages. ctx gives them the dashboard's data and helpers (see farm.js).
 function FieldCosts(ctx) {
   const { esc, num, usd, kpi, empty, uid, page } = ctx, fp = () => window.fieldProfit;
-  const NONE = "-"; // the choice for fields without a farmer
+  const PASSES = ["fert", "herb"], NONE = "-"; // the choice for fields without a farmer
   // Inputs for next year's crop are usually worked out once this year's harvest is in.
   const now = new Date(), thisYear = now.getFullYear(), view = { year: thisYear + (now.getMonth() >= 9 ? 1 : 0), field: "", farmer: "", open: new Set() };
   const plans = () => ctx.data().plans, allFields = () => ctx.fieldsIn(view.year), fields = () => allFields().filter(f => !view.farmer || (view.farmer === NONE ? !f.farmer : f.farmer === view.farmer)), planOf = id => plans().find(p => p.fieldId === id && p.year === view.year);
@@ -117,10 +118,17 @@ function FieldCosts(ctx) {
     const w = work(f, p), { x, calc, acres } = w, diff = calc.total - w.main.total, byRow = i => calc.rows[i];
     const kpis = wrap("kpis", "kpis", kpi("Cost per acre", usd(calc.total, 2)) + kpi("Field total", acres ? usd(calc.total * acres) : "Needs acres") + kpi("Break-even yield", x.price > 0 ? `${num(calc.total / x.price, 1)} bu` : "Needs price")
       + kpi("Compared to Inputs page", Math.abs(diff) < .005 ? "Same" : `${diff > 0 ? "+" : "−"}${usd(Math.abs(diff), 2)}/ac`));
-    const prodRow = (r, i) => `<div class="prow${r.changed || r.own ? " mine" : ""}">${r.own ? `<select data-fc="addprod" data-k="${esc(r.k)}" aria-label="Product">${fp().options(r.prod, r.kind)}</select>` : `<b class="pname">${esc(r.prod)}</b>`}<input type="number" step="any" min="0" inputmode="decimal" data-pi="${esc(r.k)}" value="${r.rate}" aria-label="${esc(r.prod || "Product")} rate per acre"><span class="note">${esc(unit(byRow(i).p))}/ac</span><span data-out="c:${esc(r.k)}">${byRow(i).p || !r.prod ? usd(byRow(i).cost, 2) : `<span class="bad">No price</span>`}</span><button class="x" data-fc="del" data-k="${esc(r.k)}" aria-label="Remove ${esc(r.prod || "product")}">×</button>${wrap("note full", "n:" + r.k, lineNote(r, `${num(r.main, r.main % 1 ? 2 : 0)} ${esc(unit(byRow(i).p))}/ac`))}</div>`;
+    const prodRow = (r, i, move = "") => `<div class="prow${r.changed || r.moved || r.own ? " mine" : ""}"><div class="ptop">${r.own ? `<select data-fc="addprod" data-k="${esc(r.k)}" aria-label="Product">${fp().options(r.prod, r.kind, crop)}</select>` : `<b>${esc(r.prod)}</b>`}${move}</div><input type="number" step="any" min="0" inputmode="decimal" data-pi="${esc(r.k)}" value="${r.rate}" aria-label="${esc(r.prod || "Product")} rate per acre"><span class="note">${esc(unit(byRow(i).p))}/ac</span><span data-out="c:${esc(r.k)}">${byRow(i).p || !r.prod ? usd(byRow(i).cost, 2) : `<span class="bad">No price</span>`}</span><button class="x" data-fc="del" data-k="${esc(r.k)}" aria-label="Remove ${esc(r.prod || "product")}">×</button>${wrap("note full", "n:" + r.k, lineNote(r, `${num(r.main, r.main % 1 ? 2 : 0)} ${esc(unit(byRow(i).p))}/ac`))}</div>`;
+    // Passes are shown as 1, 2, 3 in order, even after one between them is emptied.
+    const passes = (kind, at, add) => {
+      const nums = [...new Set(at.map(i => x.plan[i].pass))].sort((a, b) => a - b), next = nums.at(-1) + 1;
+      const move = r => at.length < 2 ? "" : `<select class="topass" data-fc="topass" data-k="${esc(r.k)}" aria-label="Pass for ${esc(r.prod || "this product")}">${nums.map((n, j) => `<option value="${n}"${n === r.pass ? " selected" : ""}>Pass ${j + 1}</option>`).join("")}<option value="${next}">New pass</option></select>`;
+      return nums.map((n, j) => { const own = at.filter(i => x.plan[i].pass === n); return `<div class="pass"><h3><span>Pass ${j + 1}</span><span class="note" data-out="p:${kind}:${n}">${usd(own.reduce((a, i) => a + byRow(i).cost, 0), 2)}/ac</span></h3>${own.map(i => prodRow(x.plan[i], i, move(x.plan[i]))).join("")}<div class="btns"><button data-fc="newprod" data-kind="${kind}" data-pass="${n}">${add}</button></div></div>`; }).join("")
+        + `<div class="btns"><button data-fc="newprod" data-kind="${kind}" data-pass="${next}">Add another pass</button></div>`;
+    };
     const sections = Object.entries(fp().kinds).map(([kind, [name, add]]) => {
       const at = x.plan.map((r, i) => r.kind === kind ? i : -1).filter(i => i >= 0);
-      return `<details class="plan" data-kind="${kind}"${view.open.has(kind) ? " open" : ""}><summary><b>${name}</b><span class="note" data-out="s:${kind}">${at.length ? `${at.length} product${at.length > 1 ? "s" : ""} · ${usd(at.reduce((a, i) => a + byRow(i).cost, 0), 2)}/ac` : "None yet"}</span></summary>${at.map(i => prodRow(x.plan[i], i)).join("")}<div class="btns"><button data-fc="newprod" data-kind="${kind}">${add}</button></div></details>`;
+      return `<details class="plan" data-kind="${kind}"${view.open.has(kind) ? " open" : ""}><summary><b>${name}</b><span class="note" data-out="s:${kind}">${at.length ? `${at.length} product${at.length > 1 ? "s" : ""} · ${usd(at.reduce((a, i) => a + byRow(i).cost, 0), 2)}/ac` : "None yet"}</span></summary>${PASSES.includes(kind) && at.length ? passes(kind, at, add) : at.map(i => prodRow(x.plan[i], i)).join("") + `<div class="btns"><button data-fc="newprod" data-kind="${kind}">${add}</button></div>`}</details>`;
     }).join("");
     const costRow = c => {
       const from = calc.cat[c.name] != null;
@@ -173,10 +181,21 @@ function FieldCosts(ctx) {
     if (g === "addcost") { const r = a.addCosts?.find(r => r.id === id); if (r) r.perAc = v ?? 0; return; }
     // Blank, or the same number as the Inputs page, goes back to following it.
     const main = g === "price" ? +fp().crop(planOf(view.field).crop).price || 0 : l?.main;
-    if (v == null ? !l?.gone : v === main) return reset(k);
+    if (v == null ? !l?.gone : v === main) {
+      const o = g === "prod" && a.prods?.[id];
+      if (!o?.pass) return reset(k);
+      delete o.rate; return;
+    }
     if (g === "price") a.price = v;
-    else if (g === "prod") (a.prods ||= {})[id] = { prod: l.prod, kind: l.kind, rate: v ?? 0 };
+    else if (g === "prod") (a.prods ||= {})[id] = { ...a.prods?.[id], prod: l.prod, kind: l.kind, rate: v ?? 0 };
     else (a.costs ||= {})[id] = { name: l.name, perAc: v ?? 0 };
+  }
+  function toPass(k, n) {
+    const l = lineOf(k), a = adjOf(), [g, id] = cut(k);
+    const o = g === "addprod" ? a.addProds.find(r => r.id === id) : (a.prods ||= {})[id] ||= { prod: l.prod, kind: l.kind };
+    if (n > 1) o.pass = n; else delete o.pass;
+    if (g === "prod" && o.pass == null && o.rate == null) delete a.prods[id];
+    clean();
   }
   // Typing only refreshes the numbers around the box, so it isn't replaced mid-entry.
   function refresh() {
@@ -195,13 +214,14 @@ function FieldCosts(ctx) {
     if (d.fc === "year") view.year = +el.value; else if (d.fc === "farmer") view.farmer = el.value; else if (d.fc === "field") view.field = el.value;
     else if (d.fc === "crop") { makePlan(view.field).crop = el.value; return draw(); }
     else if (d.fc === "addprod") { const r = adjOf().addProds?.find(r => "addprod:" + r.id === d.k); if (r) r.prod = el.value; draw(); return focusOn(d.k); }
+    else if (d.fc === "topass") { toPass(d.k, +el.value); draw(); return [...page.querySelectorAll(".topass")].find(s => s.dataset.k === d.k)?.focus(); }
     else return;
     ctx.render();
   });
   const focusOn = k => [...page.querySelectorAll("[data-pi]")].find(e => e.dataset.pi === k)?.focus();
   page.addEventListener("toggle", e => { const k = e.target.dataset?.kind; if (k) e.target.open ? view.open.add(k) : view.open.delete(k); }, true);
   const acts = {
-    newprod(el) { const id = uid(); (adjOf().addProds ||= []).push({ id, prod: "", kind: el.dataset.kind, rate: 0 }); draw(); [...page.querySelectorAll("select[data-k]")].find(s => s.dataset.k === "addprod:" + id)?.focus(); },
+    newprod(el) { const id = uid(); (adjOf().addProds ||= []).push({ id, prod: "", kind: el.dataset.kind, rate: 0, ...(+el.dataset.pass > 1 && { pass: +el.dataset.pass }) }); draw(); [...page.querySelectorAll("select[data-k]")].find(s => s.dataset.k === "addprod:" + id)?.focus(); },
     newcost() { const id = uid(); (adjOf().addCosts ||= []).push({ id, name: "New cost", perAc: 0 }); draw(); const i = [...page.querySelectorAll("[data-pi]")].find(e => e.dataset.pi === "name:addcost:" + id); i?.focus(); i?.select(); },
     del(el) {
       const k = el.dataset.k, l = lineOf(k), a = adjOf(), [g, id] = cut(k);
