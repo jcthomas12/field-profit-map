@@ -1,7 +1,8 @@
 // The History tab: past yields (drawn by farm.js), soil tests, and yearly rainfall and GDUs.
 // Soil tests are farm data:
-//   soil: [{ id, fieldId, date, zone, lab, file, page, ...the numbers in NUMBERS below }]
+//   soil: [{ id, fieldId, date, zone, lab, file, page, as, ...the numbers in NUMBERS below }]
 //   Numbers are as printed on the report; file is the id of the lab report kept with the farm's documents, and page is where in it.
+//   as is the field's name on the report when it differs, so the next report is matched to the same field.
 "use strict";
 function HistoryTabs(ctx) {
   const { esc, num, kpi, empty, columns, uid, page } = ctx, D = () => ctx.data(), byId = (l, id) => l.find(x => x.id === id);
@@ -40,9 +41,10 @@ function HistoryTabs(ctx) {
     const many = new Set(tests.map(t => t.fieldId)).size > 1;
     return `<div class="card"><h2>Year to year${view.field ? "" : many ? ", average of all fields tested" : ""}</h2><div class="trends">${lines.map(trend).join("")}</div>${many ? `<p class="note" style="margin:10px 0 0">Different fields may be tested each year, which can move the average. Pick one field above to see its own trend.</p>` : ""}</div>`;
   }
+  // The scale covers at least a quarter of the highest value, so a small change looks small.
   function trend({ name, unit, pts }) {
-    const W = 300, H = 130, L = 22, R = 22, T = 26, B = 24, vs = pts.map(p => p.value), lo = Math.min(...vs), hi = Math.max(...vs), y0 = pts[0].year, span = pts.at(-1).year - y0;
-    const x = p => L + (p.year - y0) / span * (W - L - R), y = p => hi === lo ? (T + H - B) / 2 : H - B - 8 - (p.value - lo) / (hi - lo) * (H - T - B - 8), text = v => num(v, hi < 20 ? 1 : 0);
+    const W = 300, H = 130, L = 22, R = 22, T = 26, B = 24, vs = pts.map(p => p.value), top = Math.max(...vs), mid = (top + Math.min(...vs)) / 2, room = Math.max(top - Math.min(...vs), top * .25) || 1, y0 = pts[0].year, span = pts.at(-1).year - y0;
+    const x = p => L + (p.year - y0) / span * (W - L - R), y = p => H - B - 8 - ((p.value - mid) / room + .5) * (H - T - B - 8), text = v => num(v, top < 2 ? 2 : top < 20 ? 1 : 0);
     const close = pts.some((p, i) => i && x(p) - x(pts[i - 1]) < 34), end = i => i === 0 || i === pts.length - 1;
     const diff = pts.at(-1).value - pts[0].value, change = text(Math.abs(diff)) === text(0) ? "about the same as" : (diff > 0 ? "up " : "down ") + text(Math.abs(diff)) + " since";
     return `<figure><figcaption><b>${name}</b> <span class="note">${unit ? unit + ", " : ""}${change} ${y0}</span></figcaption><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${name}: ${pts.map(p => `${p.year} ${text(p.value)}`).join(", ")}">
@@ -61,7 +63,7 @@ function HistoryTabs(ctx) {
     ctx.form({
       title: "Load these soil tests?", submit: "Load",
       intro: `${tests.length} soil test${tests.length === 1 ? "" : "s"}${reports.length ? ` and ${reports.length} lab report${reports.length === 1 ? "" : "s"}` : ""}. Check that each name on the report goes to the right field. A test already here for the same field, date and zone is replaced.${skipped ? ` ${skipped} without a field, date or result will be skipped.` : ""}`,
-      fields: names.map((n, i) => ({ k: "f" + i, label: esc(n), type: "select", value: mine.find(f => f.name.trim().toLowerCase() === n.toLowerCase())?.id || "", options: [["", `Add as a new field`], ...mine.map(f => [f.id, f.name])], hint: esc(tests.find(t => t.field === n)?.note) })),
+      fields: names.map((n, i) => ({ k: "f" + i, label: esc(n), type: "select", value: (mine.find(f => f.name.trim().toLowerCase() === n.toLowerCase()) || mine.find(f => D().soil.some(t => t.fieldId === f.id && t.as?.toLowerCase() === n.toLowerCase())))?.id || "", options: [["", `Add as a new field`], ...mine.map(f => [f.id, f.name])], hint: esc(tests.find(t => t.field === n)?.note) })),
       onSave: v => { setTimeout(() => put(tests, reports, Object.fromEntries(names.map((n, i) => [n.toLowerCase(), v["f" + i]])))); },
     });
   }
@@ -76,7 +78,7 @@ function HistoryTabs(ctx) {
     }
     for (const { field, report, ...t } of tests) {
       const f = byId(D().fields, to[field.toLowerCase()]) || ctx.fieldNamed(field, null, +t.date.slice(0, 4)), list = D().soil, i = list.findIndex(x => x.fieldId === f.id && x.date === t.date && (x.zone || "") === (t.zone || ""));
-      const file = ids[report] || list[i]?.file, entry = { id: list[i]?.id || uid(), fieldId: f.id, ...t, ...(file ? { file } : {}) };
+      const file = ids[report] || list[i]?.file, entry = { id: list[i]?.id || uid(), fieldId: f.id, ...t, ...(field !== f.name ? { as: field } : {}), ...(file ? { file } : {}) };
       if (i < 0) list.push(entry); else list[i] = entry;
     }
     ctx.save();
@@ -101,7 +103,7 @@ function HistoryTabs(ctx) {
         const f = D().fields.find(f => !f.gone && f.name.trim().toLowerCase() === v.name.toLowerCase()) || ctx.fieldNamed(v.name, null, +v.date.slice(0, 4));
         const { name, ...rest } = v, entry = Object.fromEntries(Object.entries(rest).filter(([, x]) => x != null && x !== ""));
         const saved = t && byId(D().soil, t.id);
-        if (saved) D().soil[D().soil.indexOf(saved)] = { id: t.id, fieldId: f.id, ...entry, ...(saved.file ? { file: saved.file } : {}), ...(saved.page ? { page: saved.page } : {}) }; else D().soil.push({ id: uid(), fieldId: f.id, ...entry });
+        if (saved) D().soil[D().soil.indexOf(saved)] = { id: t.id, fieldId: f.id, ...entry, ...(saved.file ? { file: saved.file } : {}), ...(saved.page ? { page: saved.page } : {}), ...(saved.as ? { as: saved.as } : {}) }; else D().soil.push({ id: uid(), fieldId: f.id, ...entry });
         if (view.field) view.field = f.id;
       },
       onDelete: t && (() => { ctx.data().soil = D().soil.filter(x => x.id !== t.id); }),
