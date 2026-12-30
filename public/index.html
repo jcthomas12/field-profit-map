@@ -301,6 +301,10 @@ const catFor=kind=>kind==="rest"?"Other":catList().find(c=>kindOfCat(c)===kind)|
 const kindOfCat=c=>/fert/i.test(c)?"fert":/chem|herb|spray|pest|fung|insect/i.test(c)?"herb":/seed/i.test(c)?"seed":"rest";
 // Seed used to share a section with other products, so a row saved as "rest" is seed if its product is.
 const kindOf=r=>{const c=kindOfCat(prodBy(r.prod)?.cat||"");return KINDS[r.kind]&&!(r.kind==="rest"&&c==="seed")?r.kind:c};
+// Herbicides priced by the gallon are entered in ounces per acre. Rates are always saved in the product's own unit,
+// so costs and totals work the same: f turns a saved rate into the number shown.
+const rateIn=(p,kind)=>!p?{f:1,unit:""}:kind==="herb"&&/^\s*gal/i.test(p.unit||"")?{f:128,unit:"oz"}:{f:1,unit:isLb(p)?"lb":p.unit||"units"};
+const shownRate=(rate,f)=>+((+rate||0)*f).toFixed(4);
 const opt=(p,sel)=>`<option${p.name===sel?" selected":""}>${esc(p.name)}</option>`;
 const opts=(sel,kind,crop)=>{const own=S.prods.filter(p=>kindOfCat(p.cat||"")===kind&&(!p.crops?.length||!crop||p.crops.includes(crop))),more=S.prods.filter(p=>!own.includes(p));
   return`<option value="">Choose product</option>`+own.map(p=>opt(p,sel)).join("")+(more.length?`<optgroup label="Other products">${more.map(p=>opt(p,sel)).join("")}</optgroup>`:"")};
@@ -319,7 +323,7 @@ function renderCosts(typing){
     <div class="row"><span>Sale price ($/bu)</span><div class="money"><input type="number" step="0.01" data-f="price" value="${x.price}"></div></div>
     <h3>Products per acre</h3>
     ${Object.entries(KINDS).map(([kind,[name,add]])=>`<details class="plan" data-kind="${kind}"${plansOpen.has(k+kind)?" open":""}><summary><b>${name}</b><span class="note" data-ksum="${kind}">${kindSum(x,pc,kind)}</span></summary>
-      ${x.plan.map((r,i)=>{if(kindOf(r)!==kind)return"";const p=prodBy(r.prod);return`<div class="prow"><select data-pf="prod" data-p="${i}" aria-label="Product">${opts(r.prod,kind,k)}</select><input type="number" step="any" min="0" data-pf="rate" data-p="${i}" value="${r.rate}" aria-label="Rate per acre"><span class="note" data-unit="${i}">${esc(p?(isLb(p)?"lb":p.unit||"units"):"")}/ac</span><span data-pc="${i}">${fmt$(pc.rows[i].cost,2)}</span><button class="x" data-delplan="${i}" aria-label="Remove">×</button></div>`}).join("")}
+      ${x.plan.map((r,i)=>{if(kindOf(r)!==kind)return"";const p=prodBy(r.prod);return`<div class="prow"><select data-pf="prod" data-p="${i}" aria-label="Product">${opts(r.prod,kind,k)}</select><input type="number" step="any" min="0" data-pf="rate" data-p="${i}" value="${shownRate(r.rate,rateIn(p,kind).f)}" aria-label="Rate per acre"><span class="note" data-unit="${i}">${esc(rateIn(p,kind).unit)}/ac</span><span data-pc="${i}">${fmt$(pc.rows[i].cost,2)}</span><button class="x" data-delplan="${i}" aria-label="Remove">×</button></div>`}).join("")}
       ${S.prods.some(p=>kindOfCat(p.cat||"")===kind)||kind==="rest"?"":`<p class="note">To list your ${name.toLowerCase()} here, add them under Product prices, ${PRICES[kind].name} at the bottom of the page.</p>`}
       <div class="btns"><button data-addplan="${kind}">${add}</button></div>
       ${kind==="fert"?`<div class="note" data-nut>${nutText(pc.nut)}</div>${x.plan.some(r=>{const p=prodBy(r.prod);return p&&anal(p)?.[0]>0})?'<p class="note">Got a variable-rate N map for a field? Load it on the map page (Ops Center prescription or Rx shapefile) and set its Product to the N product here. That field then uses the prescribed rate spot by spot; other fields use the flat rate.</p>':""}`:""}</details>`).join("")}
@@ -335,7 +339,7 @@ function renderCosts(typing){
 const nutText=n=>n.some(v=>v>0)?"Actual nutrients: "+["N","P₂O₅","K₂O","S"].map((l,i)=>n[i]>0?`<b>${l}</b> ${fmt(n[i],1)} lb`:"").filter(Boolean).join(" · ")+" per acre":"";
 // Refresh the numbers in each crop card without rebuilding the inputs being typed in.
 function refreshCards(){for(const card of $("cropCols").querySelectorAll("[data-crop]")){const x=S.crops[card.dataset.crop],pc=planCalc(x);if(!card.querySelector("[data-tot]"))continue;
-  pc.rows.forEach((o,i)=>{const e=card.querySelector(`[data-pc="${i}"]`);if(e)e.textContent=fmt$(o.cost,2);const u=card.querySelector(`[data-unit="${i}"]`);if(u)u.textContent=(o.p?(isLb(o.p)?"lb":o.p.unit||"units"):"")+"/ac"});
+  pc.rows.forEach((o,i)=>{const e=card.querySelector(`[data-pc="${i}"]`);if(e)e.textContent=fmt$(o.cost,2);const u=card.querySelector(`[data-unit="${i}"]`);if(u)u.textContent=rateIn(o.p,kindOf(x.plan[i])).unit+"/ac"});
   for(const e of card.querySelectorAll("[data-ksum]"))e.textContent=kindSum(x,pc,e.dataset.ksum);
   card.querySelector("[data-nut]").innerHTML=nutText(pc.nut);
   x.costs.forEach((c,i)=>{const e=card.querySelector(`input[data-f=perAc][data-i="${i}"]`);if(!e)return;const fp=pc.cat[c.name]!=null;e.disabled=fp;if(fp)e.value=pc.cat[c.name].toFixed(2)});
@@ -373,7 +377,8 @@ $("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data
   if(f==="cropName")x.name=el.value;else if(f==="price")x.price=+el.value||0;else if(f==="perAc")x.costs[el.dataset.i].perAc=+el.value||0;else if(f==="name")x.costs[el.dataset.i].name=el.value;
   save();compute();refreshCards()});
 $("cropCols").addEventListener("input",e=>{const el=e.target,k=el.closest("[data-crop]")?.dataset.crop,f=el.dataset.pf;if(!k||!f)return;const r=S.crops[k].plan[el.dataset.p];
-  if(f==="rate")r.rate=+el.value||0;else r.prod=el.value;save();compute();refreshCards()});
+  const by=()=>rateIn(prodBy(r.prod),kindOf(r)).f;
+  if(f==="rate")r.rate=(+el.value||0)/by();else{const shown=(+r.rate||0)*by();r.prod=el.value;r.rate=shown/by()}save();compute();refreshCards()});
 // Renaming a product or cost line keeps what uses it: the crops' product lists, loaded maps and each field's changes.
 let nameWas="";const renamed=d=>window.dispatchEvent(new CustomEvent("inputs-renamed",{detail:d}));
 $("inputsPage").addEventListener("focusin",e=>{if(e.target.dataset.f==="name")nameWas=e.target.value});
@@ -682,7 +687,7 @@ if(!layers.length)demo();
 // What the dashboard tabs read from the Inputs page.
 window.fieldProfit={crops:()=>cropKeys().map(key=>({key,label:labelOf(key),price:S.crops[key].price,cost:totOf(S.crops[key])})),cropKey:cropOf,
   // For the Fields and Total costs pages (fields.js).
-  label:labelOf,crop:k=>S.crops[k],kinds:KINDS,kindOf,options:opts,isLb,
+  label:labelOf,crop:k=>S.crops[k],kinds:KINDS,kindOf,options:opts,isLb,rateIn,shownRate,
   calc:x=>{const pc=planCalc(x),lines=linesOf(x,pc.cat);return{rows:pc.rows,cat:pc.cat,lines,total:lines.reduce((a,c)=>a+c.perAc,0)}},
   // For syncing: a copy of the Inputs, and a way to swap in newer ones from another device.
   get:()=>{const c=structuredClone(S);delete c.tab;for(const k in c.crops)if(untouched(k))delete c.crops[k];return c},
