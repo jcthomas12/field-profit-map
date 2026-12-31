@@ -4,7 +4,7 @@ One place for the farm, opening on a Home screen that sums up every tab:
 
 - **Work progress:** planting and harvest by crop and field, from John Deere Operations Center or entered by hand,
   plus tillage and up to four spray passes per field. Sorts by farmer, who comes from the John Deere client or is set by hand.
-  **Rename fields** gives a field its farm name everywhere and keeps the legal description as a detail; entering a name that's taken combines the two fields. John Deere updates and later soil reports still find a renamed field.
+  **Rename fields** gives a field its farm name everywhere and keeps the legal description as a detail; entering a name that's taken combines the two fields, including two John Deere fields (as the same ground, or as two pieces whose acres and bushels add up). John Deere updates and later soil reports still find a renamed field.
 - **Irrigation:** water applied, dates and fertigation for each pivot, with inches and N totals for the season.
 - **Bins:** drawn maps of the home yard and Bergen Binsite; tap a bin or pick it from the list. Other storage covers bags, piles, sheds and elevators. What's in each bin, room left, and a log of grain in and out. Measure by bushels or grain depth.
 - **Service:** vehicles, tractors, harvest, planting, tillage and miscellaneous equipment, with a log of the work done on each piece, with date, hours or miles, cost and who did it.

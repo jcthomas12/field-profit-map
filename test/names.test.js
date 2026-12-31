@@ -17,7 +17,7 @@ test("names that match mean combining, and swapped names don't", () => {
   const f = [{ id: "a", name: "A" }, { id: "b", name: "B", jd: "1" }, { id: "c", name: "C", jd: "2" }];
   const p = N.planNames(f, { a: "b" }); assert.deepEqual(p.joins.map(j => j.map(x => x.id)), [["a", "b"]]); assert.equal(p.renames.length, 0);
   assert.equal(N.planNames(f, { a: "B", b: "A" }).joins.length, 0);
-  assert.match(N.planNames(f, { b: "C" }).error, /John Deere/);
+  assert.deepEqual(N.planNames(f, { b: "C" }).joins.map(j => j.map(x => x.id)), [["b", "c"]]);
   assert.deepEqual(N.planNames(f, { a: "New", b: "New" }).joins.map(j => j.map(x => x.id)), [["a", "b"]]);
 });
 const farm = () => ({
@@ -41,4 +41,40 @@ test("something another device added to a combined field follows it", () => {
   assert.ok(d.soil.every(t => t.fieldId === "k"));
   const e = farm(); e.fields[0].was = ["x"]; e.fields[1].was = ["k"]; tidy({ farm: e }); // combined both ways on two devices
   assert.deepEqual(e.fields.map(f => f.id), ["k"]); assert.ok(e.soil.every(t => t.fieldId === "k"));
+});
+
+const two = () => ({
+  fields: [{ id: "k", name: "Section 4", jd: "7", acres: 300 }, { id: "x", name: "Section 4 quarter", jd: "8", acres: 120 }],
+  recs: [{ id: "1", fieldId: "k", year: 2026, crop: "Corn", acres: 300, plantDate: "2026-05-01", plantAc: 298, harvDate: "2026-10-01", harvAc: 298, bu: 50000, src: "jd" },
+    { id: "2", fieldId: "x", year: 2026, crop: "Corn", acres: 120, plantDate: "2026-05-03", plantAc: 119, harvDate: "", harvAc: null, bu: null, src: "jd" }],
+  ops: [], soil: [], plans: [{ id: "k_2026", fieldId: "k", year: 2026, crop: "corn", acres: null }, { id: "x_2026", fieldId: "x", year: 2026, crop: "corn", acres: 118 }],
+});
+test("two John Deere pieces add up; the same ground listed twice doesn't", () => {
+  const d = two(); N.combine(d, "x", "k", "add");
+  assert.equal(d.fields[0].acres, 420); assert.deepEqual(d.fields[0].jds, [{ id: "8", add: true }]); assert.equal(N.byJd(d.fields, "8").id, "k");
+  assert.deepEqual(d.recs, [{ id: "1", fieldId: "k", year: 2026, crop: "Corn", acres: 420, plantDate: "2026-05-03", plantAc: 417, harvDate: "2026-10-01", harvAc: 298, bu: 50000, src: "jd" }]);
+  assert.equal(d.plans.length, 1); assert.equal(d.plans[0].acres, 418);
+  const e = two(); N.combine(e, "x", "k", "same");
+  assert.equal(e.fields[0].acres, 300); assert.equal(e.recs[0].bu, 50000); assert.equal(e.recs[0].acres, 300); assert.deepEqual(e.fields[0].jds, [{ id: "8", add: false }]);
+});
+test("a combined John Deere field pulled again on another device folds in without adding twice", () => {
+  const d = two(); N.combine(d, "x", "k", "add");
+  d.fields.push({ id: "a", name: "Section 4 quarter", jd: "8", acres: 120 }); d.recs.push({ id: "9", fieldId: "a", year: 2026, crop: "Corn", acres: 120, plantAc: 119 });
+  tidy({ farm: d });
+  assert.equal(d.fields.length, 1); assert.equal(d.fields[0].acres, 420); assert.deepEqual(d.fields[0].jds, [{ id: "8", add: true }]); assert.equal(d.recs.length, 1); assert.equal(d.recs[0].acres, 420);
+});
+test("John Deere entries: pieces add up, halves of a job add up, a job logged twice counts once", () => {
+  const op = (type, acres) => ({ type, crop: "Corn", season: 2026, acres }), ac = l => l.reduce((a, o) => a + o.acres, 0);
+  assert.equal(ac(N.poolOps([{ ops: [op("harvest", 300)] }, { add: true, ops: [op("harvest", 120)] }], 300)), 420);
+  assert.equal(ac(N.poolOps([{ ops: [op("harvest", 180)] }, { ops: [op("harvest", 120)] }], 300)), 300);
+  assert.equal(ac(N.poolOps([{ ops: [op("harvest", 290)] }, { ops: [op("harvest", 300)] }], 300)), 300);
+  assert.equal(ac(N.poolOps([{ ops: [op("seeding", 300)] }, { ops: [op("harvest", 120)] }], 300)), 420);
+});
+test("hand-entered numbers added to a John Deere record survive its next update", () => {
+  const d = two(); d.recs[1] = { id: "2", fieldId: "x", year: 2026, crop: "Corn", acres: 120, harvDate: "2026-10-02", bu: 20000 }; N.combine(d, "x", "k", "add");
+  assert.equal(d.recs[0].bu, 70000); assert.equal(d.recs[0].harvAc, 418); assert.ok(d.recs[0].edits.includes("bu"));
+});
+test("inputs both fields have for a year are reported before one set goes", () => {
+  const d = two(); assert.deepEqual(N.planClash(d, "x", "k"), []);
+  d.plans[1].crop = "soybeans"; assert.deepEqual(N.planClash(d, "x", "k"), [{ year: 2026, drop: "soybeans", keep: "corn" }]);
 });
