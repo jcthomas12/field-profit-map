@@ -20,7 +20,7 @@ const THIS_YEAR = new Date().getFullYear();
 // ---------- saved data ----------
 const KEY = "farm-dash";
 const blank = () => ({
-  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [], gear: [], svc: [], plans: [], soil: [],
+  v: 1, org: "", loc: null, synced: "", fields: [], recs: [], bins: [], pols: [], water: [], ops: [], gear: [], svc: [], plans: [], soil: [], blends: [], ferts: [],
   pivots: [{ id: "sidehill", name: "Sidehill Pivot", acres: null, crop: "" }, { id: "creek", name: "Creek Pivot", acres: null, crop: "" }],
   // Usual dates for spring-planted corn and soybeans; editable, since they vary by county and crop.
   dates: [
@@ -175,7 +175,7 @@ const sync = FarmSync({
     render();
   },
   // Records being edited or filled in from John Deere mustn't be swapped out underneath.
-  busy: () => dlg.open || !!view.syncing,
+  busy: () => dlg.open || !!view.syncing || fert.busy(),
   onStatus: () => {
     if (tab() === "home" && !dlg.open) render();
     if (!sync.state.signedIn) for (const k in docs) docs[k].list = null;
@@ -775,7 +775,7 @@ function deleteForm(picked = []) {
       const ids = [...el.querySelectorAll("[name=pick]:checked")].map(i => i.value);
       if (!ids.length) return "Check at least one field.";
       const hit = o => ids.includes(o.fieldId) && (v.how === "all" || (v.how === "year" ? o.year === y : o.year >= y));
-      D.recs = D.recs.filter(r => !hit(r)); D.ops = D.ops.filter(o => !hit(o)); D.plans = D.plans.filter(p => !hit(p));
+      D.recs = D.recs.filter(r => !hit(r)); D.ops = D.ops.filter(o => !hit(o)); D.plans = D.plans.filter(p => !hit(p)); D.ferts = D.ferts.filter(p => !hit(p));
       for (const id of ids) {
         const f = byId(D.fields, id);
         if (v.how === "year") f.skip = [...new Set([...(f.skip || []), y])];
@@ -1112,14 +1112,19 @@ const history = HistoryTabs({ today, esc, num, kpi, empty, columns, uid, form, p
 // ---------- Field profit: Fields and Total costs (fields.js) ----------
 Object.assign(pages, FieldCosts({ esc, num, usd, uid, kpi, empty, form, page, fieldsIn, fieldNamed, setFarmer, data: () => D, save, render: () => render() }));
 
+// ---------- Fertilizer (fertilizer.js) ----------
+const fert = FertilizerTab({ esc, usd, kpi, empty, uid, form, page, pick, download, fieldsIn, fieldNamed, data: () => D, save, render: () => render() });
+Object.assign(pages, fert.pages);
+
 // ---------- routing ----------
 const tab = () => { const h = location.hash.slice(1); return pages[h] ? h : h === "map" || h === "inputs" ? "" : "home"; };
 function render() {
   const t = tab();
   page.hidden = !t;
-  const typing = document.activeElement?.dataset?.pi; // syncing can redraw the Fields page while a number is being typed
+  const typing = document.activeElement?.dataset?.pi, rate = document.activeElement?.dataset?.fi; // syncing can redraw the page while a number is being typed
   if (t) page.innerHTML = (saveFailed ? `<div class="msg" style="margin:0 0 14px">This browser isn't saving your changes. It may be in private mode or out of space.</div>` : "") + pages[t]();
   if (typing) [...page.querySelectorAll("[data-pi]")].find(e => e.dataset.pi === typing)?.focus({ preventScroll: true });
+  if (rate) [...page.querySelectorAll("[data-fi]")].find(e => e.dataset.fi === rate)?.focus({ preventScroll: true });
   Sky.mount(page);
   $("ftip").style.display = "none";
 }

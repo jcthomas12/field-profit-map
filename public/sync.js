@@ -40,7 +40,7 @@ function tidy(data) {
     if (!data.farm.fields.includes(f)) continue;
     for (let i = 0; i < (f.was?.length || 0); i++) {
       const id = f.was[i], used = l => l?.some(x => x.fieldId === id);
-      if (data.farm.fields.some(x => x.id === id) || used(data.farm.recs) || used(data.farm.ops) || used(data.farm.plans) || used(data.farm.soil)) names.combine(data.farm, id, f.id);
+      if (data.farm.fields.some(x => x.id === id) || used(data.farm.recs) || used(data.farm.ops) || used(data.farm.plans) || used(data.farm.soil) || used(data.farm.ferts)) names.combine(data.farm, id, f.id);
     }
   }
   // A John Deere field that another device pulled on its own, after it was combined here.
@@ -66,9 +66,9 @@ function tidy(data) {
       .filter(o => { const k = [o.fieldId, o.year, o.kind, o.what].join("_"); if (seen.has(k)) return false; seen.add(k); o.id = k; return true; });
   }
   if (moved.size && farm.soil) farm.soil = farm.soil.map(t => moved.has(t.fieldId) ? { ...t, fieldId: moved.get(t.fieldId) } : t);
-  if (moved.size && farm.plans) {
+  if (moved.size) for (const list of ["plans", "ferts"]) if (farm[list]) {
     const has = new Set();
-    farm.plans = farm.plans.map(p => moved.has(p.fieldId) ? { ...p, fieldId: moved.get(p.fieldId) } : p)
+    farm[list] = farm[list].map(p => moved.has(p.fieldId) ? { ...p, fieldId: moved.get(p.fieldId) } : p)
       .filter(p => { const k = p.fieldId + "_" + p.year; if (has.has(k)) return false; has.add(k); p.id = k; return true; });
   }
   const recs = new Map();

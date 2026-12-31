@@ -60,6 +60,7 @@ function combine(farm, fromId, toId, mode) {
     const used = p => mine(farm.plans).find(x => x.year === p.year), given = farm.plans.filter(p => p.fieldId === fromId && p.crop && used(p) && !used(p).crop).map(p => p.year);
     farm.plans = farm.plans.flatMap(p => p.fieldId === toId && given.includes(p.year) ? [] : p.fieldId !== fromId ? [p] : used(p) && !given.includes(p.year) ? [] : [{ ...move(p), id: `${toId}_${p.year}` }]);
   }
+  if (farm.ferts) farm.ferts = farm.ferts.flatMap(p => p.fieldId !== fromId ? [p] : mine(farm.ferts).some(x => x.year === p.year) ? [] : [{ ...move(p), id: `${toId}_${p.year}` }]);
   if (farm.soil) farm.soil = farm.soil.map(t => t.fieldId === fromId ? move(t) : t);
   to.was = [...new Set([...(to.was || []), fromId, ...(from?.was || [])])].filter(id => id !== toId);
   if (!from) return;
