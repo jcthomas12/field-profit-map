@@ -6,7 +6,7 @@
 "use strict";
 function HistoryTabs(ctx) {
   const { esc, num, kpi, empty, columns, uid, page } = ctx, D = () => ctx.data(), byId = (l, id) => l.find(x => x.id === id);
-  const { MEASURES, NUMBERS } = HistoryTabs;
+  const { MEASURES, NUMBERS, LEVELS } = HistoryTabs;
   const TABS = [["yields", "Past yields"], ["soil", "Soil tests"], ["rain", "Rainfall"], ["gdu", "GDUs"]];
   const view = { tab: "yields", field: "" }, thisYear = new Date().getFullYear();
   const longDate = s => new Date(s + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -26,13 +26,21 @@ function HistoryTabs(ctx) {
     if (!all.length) return head() + `<div class="card">${empty("No soil tests yet", "Add the numbers from each lab report and they're kept here by field and date.", add + " " + load)}${msg}</div>` + reports;
     const pick = fields.length > 1 ? `<select data-soil="field" aria-label="Field"><option value="">All fields</option>${fields.map(f => `<option value="${esc(f.id)}"${f.id === view.field ? " selected" : ""}>${esc(f.name)}</option>`).join("")}</select>` : "";
     const shown = all.filter(t => !view.field || t.fieldId === view.field);
-    return head(pick + `<button data-act="names">Rename fields</button>` + load + add) + (msg ? `<div class="card msgcard">${msg}</div>` : "") + trends(shown) + fields.filter(f => !view.field || f.id === view.field).map(f => {
+    return head(pick + `<button data-act="names">Rename fields</button>` + load + add) + (msg ? `<div class="card msgcard">${msg}</div>` : "") + trends(shown) + legend() + fields.filter(f => !view.field || f.id === view.field).map(f => {
       const tests = all.filter(t => t.fieldId === f.id).sort((a, b) => b.date.localeCompare(a.date) || (a.zone || "").localeCompare(b.zone || "")), cols = MEASURES.filter(([k, , , , more = []]) => more.some(([x]) => tests.some(t => t[x] != null)) || tests.some(t => t[k] != null)), extra = more => more.filter(([k]) => tests.some(t => t[k] != null)), val = v => v != null ? +v.toFixed(3) : "–";
       return `<div class="card"><h2>${esc(f.name)}${f.legal && f.legal !== f.name ? ` <span class="note">${esc(f.legal)}</span>` : ""} <button class="link rename" data-act="names" data-id="${esc(f.id)}">Rename</button></h2><div class="tbl"><table><thead><tr><th>Sampled</th>${cols.map(([, n, u, d]) => `<th>${n}${u || d ? `<br><span class="note">${[u, d].filter(Boolean).join(", ")}</span>` : ""}</th>`).join("")}</tr></thead><tbody>${tests.map(t => {
         const more = [t.zone, t.lab, t.note].filter(Boolean).join(". "), report = (ctx.docs.list || []).find(d => d.id === t.file);
-        return `<tr><td><button class="link" data-soil="edit" data-id="${esc(t.id)}">${longDate(t.date)}</button>${more ? `<div class="note soilnote">${esc(more)}</div>` : ""}${report ? `<div class="note"><a href="api/farm/files/${esc(report.id)}${t.page ? "#page=" + t.page : ""}" target="_blank" rel="noopener" aria-label="Open the lab report for ${longDate(t.date)}">Lab report</a></div>` : ""}</td>${cols.map(([k, , , , more = []]) => `<td>${val(t[k])}${extra(more).filter(([x]) => t[x] != null).map(([x, d]) => `<div class="note">${d}: ${val(t[x])}</div>`).join("")}</td>`).join("")}</tr>`;
+        return `<tr><td><button class="link" data-soil="edit" data-id="${esc(t.id)}">${longDate(t.date)}</button>${more ? `<div class="note soilnote">${esc(more)}</div>` : ""}${report ? `<div class="note"><a href="api/farm/files/${esc(report.id)}${t.page ? "#page=" + t.page : ""}" target="_blank" rel="noopener" aria-label="Open the lab report for ${longDate(t.date)}">Lab report</a></div>` : ""}</td>${cols.map(([k, , , , more = []]) => `<td>${level(t, k, val(t[k]))}${extra(more).filter(([x]) => t[x] != null).map(([x, d]) => `<div class="note">${d}: ${val(t[x])}</div>`).join("")}</td>`).join("")}</tr>`;
       }).join("")}</tbody></table></div></div>`;
     }).join("") + `<p class="note">Tap a date to correct or delete a test.</p>` + reports;
+  }
+  // A result in the color of its NDSU category, or just the number where the chart has none.
+  const level = (t, k, text) => { const i = soilLevel(k, t[k], D().soilK); return i < 0 ? text : `<span class="lvl l${i}">${text}<small>${LEVELS[i]}</small></span>`; };
+  function legend() {
+    const high = D().soilK === "high";
+    return `<div class="card"><h2>What the colors mean</h2><div class="lvls">${LEVELS.map((n, i) => `<span class="lvl l${i}">${n}</span>`).join("")}</div>
+      <label for="soilK">Potassium scale</label><select id="soilK" data-soil="kscale"><option value="low">Low clay ratio, most of ND</option><option value="high"${high ? " selected" : ""}>High clay ratio</option></select>
+      <p class="note" style="margin:10px 0 0">Levels are from NDSU's soil test calibration table (SF882). Potassium is very high above ${high ? 200 : 150} ppm on this scale, which depends on the ground's smectite-to-illite clay ratio: low is under 3.5. NDSU maps the ratio in <a href="https://www.ndsu.edu/agriculture/sites/default/files/2023-10/sf1881.pdf#page=6" target="_blank" rel="noopener">SF1881</a>. NDSU's zinc levels are only for corn, potato, flax and edible beans. Copper is only for wheat and barley on sandy loam or coarser soils with organic matter under 2.5%. Chloride is only for small grains. Results without a color have no levels in that table.</p></div>`;
   }
   // One small line per nutrient, by the year sampled. Several tests in a year are averaged, field by field first.
   function trends(tests) {
@@ -175,7 +183,8 @@ function HistoryTabs(ctx) {
     if (e.target.id === "gduDay") {
       const md = e.target.value.slice(5); if (md && (md < "05-01" || md > "10-31")) return;
       view.day = md; ctx.render(); page.querySelector("#gduDay")?.focus({ preventScroll: true });
-    } if (e.target.dataset.soil === "field") { view.field = e.target.value; ctx.render(); } });
+    } if (e.target.dataset.soil === "field") { view.field = e.target.value; ctx.render(); }
+    if (e.target.id === "soilK") { D().soilK = e.target.value; ctx.save(); ctx.render(); page.querySelector("#soilK")?.focus({ preventScroll: true }); } });
   return () => view.tab === "yields" ? ctx.yields(nav()) : { soil, rain, gdu }[view.tab]();
 }
 // Key, name and unit, then the depth of the number shown and any other depths kept under it, as on an AGVISE report.
@@ -187,6 +196,16 @@ HistoryTabs.MEASURES = [
 ];
 // Every number a test can hold: key, label with depth, unit.
 HistoryTabs.NUMBERS = HistoryTabs.MEASURES.flatMap(([k, n, u, d, more = []]) => [[k, d ? `${n} ${d}` : n, u], ...more.map(([k2, d2]) => [k2, `${n} ${d2}`, u])]);
+
+// Soil test calibration levels used in North Dakota (NDSU SF882, table 1): the top of each category but the last.
+// NDSU prints medium potassium at a low ratio as 81-129, but high starts at 121, so medium is taken to end at 120.
+HistoryTabs.LEVELS = ["Very low", "Low", "Medium", "High", "Very high"];
+HistoryTabs.LIMITS = { p: [3, 7, 11, 15], k: { low: [40, 80, 120, 150], high: [80, 120, 150, 200] }, zn: [.25, .5, .75, 1], cu: [.1, .2, .3], cl: [20, 30, 40] };
+// Which level a result is in, or -1 when it has none. kScale is the ground's smectite-to-illite ratio, "low" (under 3.5, as NDSU maps most of the state) or "high".
+function soilLevel(k, v, kScale) {
+  const l = HistoryTabs.LIMITS[k], tops = k === "k" ? l[kScale === "high" ? "high" : "low"] : l;
+  return !tops || v == null ? -1 : tops.filter(x => v > x).length;
+}
 
 // One point per year sampled: the average of the fields tested, each counted once however many zones it has.
 function soilTrend(tests, k) {
@@ -203,4 +222,4 @@ function cleanSoil(t) {
   if (Number.isInteger(t.page) && t.page > 0) out.page = t.page;
   return out;
 }
-if (typeof module !== "undefined") module.exports = { soilTrend, cleanSoil };
+if (typeof module !== "undefined") module.exports = { soilTrend, cleanSoil, soilLevel };

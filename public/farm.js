@@ -265,23 +265,33 @@ async function deereSync(all) {
   view.syncMsg = ""; view.syncing = "Reading your fields from John Deere…"; render();
   try {
     const fields = await getJSON("api/deere/farm-fields?org=" + encodeURIComponent(D.org));
-    const jobs = fields.map(jf => {
-      let f = D.fields.find(x => x.jd === jf.id);
+    const listed = new Map(fields.map(jf => [jf.id, jf]));
+    const jobs = [...new Set(fields.map(jf => {
+      let f = FieldNames.byJd(D.fields, jf.id);
       if (!f) { // adopt a field typed in by hand under the same name
         f = FieldNames.byName(D.fields.filter(x => !x.jd), jf.name);
         if (f) f.jd = jf.id; else { f = { id: uid(), jd: jf.id, name: jf.name }; D.fields.push(f); }
       }
-      if (!f.nameSet) f.name = jf.name; else FieldNames.known(f, [jf.name]); // a name given here stays
-      if (jf.acres) f.acres = +jf.acres.toFixed(1);
+      if (!f.nameSet && f.jd === jf.id) f.name = jf.name; else FieldNames.known(f, [jf.name]); // a name given here stays
+      if (f.jds) { // several John Deere fields: only a complete set of acres replaces what's here
+        const parts = [listed.get(f.jd), ...f.jds.filter(j => j.add).map(j => listed.get(j.id))];
+        if (parts.every(p => p?.acres)) f.acres = +sum(parts, p => p.acres).toFixed(1);
+      } else if (jf.acres) f.acres = +jf.acres.toFixed(1);
       if (jf.farmer && !f.farmerSet) f.farmer = jf.farmer; // Operations Center calls the farmer a client
       return f;
-    }).filter(f => !f.gone);
+    }))].filter(f => !f.gone);
     const queue = [...jobs];
     const worker = async () => {
       for (let f; !firstError.startsWith("Not signed in") && (f = queue.shift());) {
         try {
-          const ops = await getJSON(`api/deere/summary?org=${encodeURIComponent(D.org)}&field=${encodeURIComponent(f.jd)}${season ? "&season=" + season : ""}`);
-          kept += mergeOps(f, ops);
+          const lists = [];
+          for (const j of [{ id: f.jd }, ...(f.jds || [])]) {
+            const ops = await getJSON(`api/deere/summary?org=${encodeURIComponent(D.org)}&field=${encodeURIComponent(j.id)}${season ? "&season=" + season : ""}`);
+            lists.push({ add: !!j.add, ops: ops.map(o => ({ ...o, crop: cropLabel(o.crop), from: j.add ? j.id : f.jd })) });
+          }
+          // With separate pieces, a past year counts only the pieces that were worked.
+          const main = listed.get(f.jd)?.acres, ground = f.jds?.some(j => j.add) && main && (used => sum([...used], id => listed.get(id)?.acres));
+          kept += mergeOps(f, lists.length > 1 ? FieldNames.poolOps(lists, main || (f.jds.some(j => j.add) ? 0 : f.acres)) : lists[0].ops, ground);
         } catch (e) { failed++; firstError ||= e.message; }
         done++; view.syncing = `Reading John Deere: ${done} of ${jobs.length} fields…`;
         const el = page.querySelector("[data-syncing]"); if (el) el.textContent = view.syncing; else if (done % 5 === 0 && !dlg.open) render();
@@ -302,7 +312,7 @@ async function deereSync(all) {
 }
 // Turns a field's Deere operations into records. Anything entered by hand (listed in r.edits) is never overwritten;
 // returns how many records had such entries.
-function mergeOps(f, ops) {
+function mergeOps(f, ops, ground) {
   const groups = new Map();
   for (const o of ops) {
     const crop = cropLabel(o.crop); if (!crop || !o.season) continue;
@@ -320,7 +330,8 @@ function mergeOps(f, ops) {
     const n = { plantDate: first(g.s), plantAc: ac(g.s), harvDate: last(g.h), harvAc: ac(g.h), bu: Math.round(sum(g.h, o => o.bu)) || null };
     const worked = Math.max(n.plantAc || 0, n.harvAc || 0);
     // Replanting can log more acres than the field has, so the boundary wins when there is one.
-    n.acres = f.acres ? (single ? f.acres : Math.min(worked || f.acres, f.acres)) : worked || null;
+    const most = (ground && (!single || g.year < THIS_YEAR) && +ground(new Set([...g.s, ...g.h].map(o => o.from))).toFixed(1)) || f.acres;
+    n.acres = most ? (single ? most : Math.min(worked || most, most)) : worked || null;
     if (r.edits?.length) kept++;
     for (const k in n) if (!r.edits?.includes(k)) r[k] = n[k];
     r.src = "jd";
@@ -732,17 +743,22 @@ function namesForm(id) {
       ...(one ? [{ k: "legal", label: "Legal description (optional)", full: true, value: one.legal || (legal(one) ? one.name : "") }] : [])],
     onSave: v => {
       const wanted = {}; for (let i = 0; i < list.length; i++) { if (!v["n" + i]) return `Enter a name for ${list[i].name}.`; wanted[list[i].id] = v["n" + i]; }
-      const plan = FieldNames.planNames(D.fields, wanted); if (plan.error) return plan.error;
+      const plan = FieldNames.planNames(D.fields, wanted), modes = {};
       const apply = () => {
         if (one) { if (v.legal) one.legal = v.legal; else delete one.legal; }
         for (const [f, n] of plan.renames) FieldNames.rename(D.fields, byId(D.fields, f.id), n);
-        for (const [f, to] of plan.joins) FieldNames.combine(D, f.id, to.id);
+        for (const [f, to] of plan.joins) FieldNames.combine(D, f.id, to.id, modes[f.id]);
         if (one && !v.legal && !plan.joins.length) delete one.legal;
       };
       if (!plan.joins.length) return apply();
+      // Two fields with acres of their own may be one piece of ground listed twice, or two pieces.
+      const ask = plan.joins.filter(([f, to]) => (f.jd && to.jd && f.jd !== to.jd) || (f.acres && to.acres && f.jd !== (to.jd || ""))), label = c => window.fieldProfit?.label(c) || c;
+      const lost = plan.joins.flatMap(([f, to]) => FieldNames.planClash(D, f.id, to.id).map(c => `Both have ${c.year} inputs. ${esc(to.name)}'s (${esc(label(c.keep))}) stay and ${esc(f.name)}'s (${esc(label(c.drop))}) are dropped.`));
       setTimeout(() => form({
-        title: "Combine these fields?", submit: "Combine", fields: [], onSave: apply,
-        intro: plan.joins.map(([f, to]) => `<b>${esc(f.name)}</b> goes into <b>${esc(wanted[to.id] || to.name)}</b>.`).join("<br>") + `<br><br>Soil tests, crops, yields, field work and input costs move over. Where both have the same crop or inputs for a year, the field being kept wins. This can't be undone.`,
+        title: "Combine these fields?", submit: "Combine",
+        fields: ask.map(([f, to], i) => { const a = num(f.acres, 1), b = num(to.acres, 1); return { k: "m" + i, type: "select", full: true, label: `${esc(f.name)} (${f.acres ? a + " ac" : "no acres"}) and ${esc(to.name)} (${to.acres ? b + " ac" : "no acres"}) are`, options: [["", "Choose one"], ["same", `The same ground, listed twice${to.acres || f.acres ? ` (stays ${num(to.acres || f.acres, 1)} ac)` : ""}`], ["add", `Two pieces, now one field${f.acres && to.acres ? ` (${num(f.acres + to.acres, 1)} ac)` : ""}`]] }; }),
+        onSave: x => { for (let i = 0; i < ask.length; i++) { if (!x["m" + i]) return "Choose whether they're the same ground or two pieces."; modes[ask[i][0].id] = x["m" + i]; } apply(); },
+        intro: plan.joins.map(([f, to]) => `<b>${esc(f.name)}</b> goes into <b>${esc(wanted[to.id] || to.name)}</b>.`).join("<br>") + `<br><br>Soil tests, crops, yields, field work and input costs move over.${ask.length ? " For two pieces, acres and bushels are added together. For the same ground, nothing is counted twice." : " Where both have the same crop for a year, the field being kept wins."}${lost.length ? "<br><br>" + lost.join("<br>") : ""}<br><br>This can't be undone.`,
       }));
     },
   });

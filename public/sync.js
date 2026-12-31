@@ -43,6 +43,11 @@ function tidy(data) {
       if (data.farm.fields.some(x => x.id === id) || used(data.farm.recs) || used(data.farm.ops) || used(data.farm.plans) || used(data.farm.soil)) names.combine(data.farm, id, f.id);
     }
   }
+  // A John Deere field that another device pulled on its own, after it was combined here.
+  for (const f of data.farm.fields.filter(f => f.jds)) for (const j of f.jds) {
+    const x = data.farm.fields.includes(f) && data.farm.fields.find(x => x !== f && x.jd === j.id);
+    if (x) names.combine(data.farm, x.id, f.id);
+  }
   const farm = data.farm, moved = new Map(), fields = new Map();
   for (const f of [...farm.fields].sort((a, b) => a.id < b.id ? -1 : 1)) {
     const key = f.jd ? "jd:" + f.jd : "name:" + f.name.trim().toLowerCase(), first = fields.get(key);
@@ -51,6 +56,7 @@ function tidy(data) {
     if (f.nameSet && !first.nameSet) { const old = first.name; first.name = f.name; first.nameSet = true; names.known(first, [old]); }
     if (f.legal && !first.legal) first.legal = f.legal;
     if (f.aka) names.known(first, f.aka);
+    if (f.jds && !first.jds) first.jds = f.jds;
     if (f.farmer && (!first.farmer || (f.farmerSet && !first.farmerSet))) { first.farmer = f.farmer; first.farmerSet = f.farmerSet; }
   }
   if (moved.size) farm.fields = farm.fields.filter(f => !moved.has(f.id));
