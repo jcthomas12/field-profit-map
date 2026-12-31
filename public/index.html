@@ -77,7 +77,7 @@ a{color:var(--acc)}a>button{color:var(--ink)}a>button.pri{color:light-dark(#fff,
 </head>
 <body>
 <div class="top"><a class="brand" href="#home"><img src="logo.png" width="151" height="76" alt="Thomas Grain Farms, Velva, ND: farm dashboard home"></a>
-<nav class="tabbar" id="tabbar" aria-label="Dashboard"><a href="#home">Home</a><a href="#work">Work progress</a><a href="#irrigation">Irrigation</a><a href="#bins">Bins</a><a href="#service">Service</a><a href="#insurance">Insurance</a><a href="#weather">Weather</a><a href="#history">History</a><a href="#map" data-also="inputs fields totals">Field profit</a></nav></div>
+<nav class="tabbar" id="tabbar" aria-label="Dashboard"><a href="#home">Home</a><a href="#work">Work progress</a><a href="#irrigation">Irrigation</a><a href="#bins">Bins</a><a href="#service">Service</a><a href="#insurance">Insurance</a><a href="#weather">Weather</a><a href="#history">History</a><a href="#fertilizer">Fertilizer</a><a href="#map" data-also="inputs fields totals">Field profit</a></nav></div>
 <header id="profitHead" hidden><h1>Field profit</h1><nav class="nav" aria-label="Field profit"><a href="#map" id="navMap">Map</a><a href="#inputs" id="navInputs">Inputs</a><a href="#fields" id="navFields">Fields</a><a href="#totals" id="navTotals">Total costs</a></nav><span class="sub" id="headSub">See which spots in each field make money once inputs are paid for.</span></header>
 <main class="page" id="farmPage"></main>
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
@@ -361,7 +361,7 @@ function actual(p){const a=String(p.analysis??codeOf(p.name)).split("-").map(Num
   const others=a.map((v,i)=>i>0&&v>0?i:-1).filter(i=>i>0);
   if(a[0]>0&&others.length===1){const nl=nPrice();if(nl!=null){const rest=lb-a[0]/100*nl;if(rest>0)out+=`<br><span class="note">${names[others[0]]} after N credit at $${nl.toFixed(4)}: <b>$${(rest/(a[others[0]]/100)).toFixed(4)}</b></span>`}}
   return out}
-function nPrice(){let best=null;for(const q of S.prods){const a=String(q.analysis??codeOf(q.name)).split("-").map(Number);if(a.length<3||a.some(isNaN)||!(a[0]>0)||a.slice(1).some(v=>v>0)||!(q.per>0)||!lbPer(q))continue;const v=q.price/q.per/lbPer(q)/(a[0]/100);if(best==null||v<best)best=v}return best}
+function nPrice(){let best=null;for(const q of S.prods){const a=String(q.analysis??codeOf(q.name)).split("-").map(Number);if(a.length<3||a.some(isNaN)||!(a[0]>0)||a.slice(1).some(v=>v>0)||!(q.per>0)||!(q.price>0)||!lbPer(q))continue;const v=q.price/q.per/lbPer(q)/(a[0]/100);if(best==null||v<best)best=v}return best}
 function renderProds(){
   const row=(p,i,kind)=>`<tr data-i="${i}"><td><input type="text" data-f="name" value="${esc(p.name)}" placeholder="${PRICES[kind].eg}" aria-label="Product name"></td>
     ${kind==="herb"?`<td>${typeSel(p)}</td><td>${cropSel(p)}</td>`:""}
@@ -694,6 +694,11 @@ window.fieldProfit={crops:()=>cropKeys().map(key=>({key,label:labelOf(key),price
   // For the Fields and Total costs pages (fields.js).
   label:labelOf,crop:k=>S.crops[k],kinds:KINDS,kindOf,options:opts,isLb,rateIn,shownRate,nutrients:NUT,nutOf,nutNeeds,
   calc:x=>{const pc=planCalc(x),lines=linesOf(x,pc.cat);return{rows:pc.rows,cat:pc.cat,lines,total:lines.reduce((a,c)=>a+c.perAc,0)}},
+  // For the Fertilizer tab (fertilizer.js): the price list's fertilizers, and the yields on the map that's loaded.
+  fertilizers:()=>S.prods.filter(p=>p.name&&kindOfCat(p.cat||"")==="fert"),
+  mapYields:()=>result&&!result.costOnly&&result.Y.role==="yield"&&!result.Y.demo&&result.cells.length>=50?{name:result.Y.name,ys:result.cells.map(c=>c.y)}:null,
+  // Adds products that aren't listed yet and fills in a missing analysis. Prices already here stay as they are.
+  addFertilizers:l=>{for(const p of l){const had=S.prods.find(x=>x.name.trim().toLowerCase()===p.name.trim().toLowerCase());if(!had)S.prods.push({cat:catFor("fert"),...p});else if(!anal(had)&&p.analysis)had.analysis=p.analysis}save();renderProds()},
   // For syncing: a copy of the Inputs, and a way to swap in newer ones from another device.
   get:()=>{const c=structuredClone(S);delete c.tab;for(const k in c.crops)if(untouched(k))delete c.crops[k];return c},
   set:v=>{Object.assign(S,structuredClone(v));fillCrops();try{localStorage.setItem("fpm-settings",JSON.stringify(S))}catch(e){}
@@ -707,6 +712,7 @@ window.fieldProfit={crops:()=>cropKeys().map(key=>({key,label:labelOf(key),price
 <script src="sky.js"></script>
 <script src="history.js"></script>
 <script src="fields.js"></script>
+<script src="fertilizer.js"></script>
 <script src="farm.js"></script>
 </body>
 </html>
