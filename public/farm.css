@@ -141,3 +141,7 @@ body{background:var(--navy)}
 .btns label[for=gduDay]{margin:0;align-self:center}#gduDay{padding:8px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);min-height:40px}.kpi strong .note{font-weight:400}
 @media(max-width:560px){.soilnote{width:150px}}
 h2 .note{font-weight:400;font-size:14px}h2 .rename{font-size:14px;margin-left:8px}
+/* Soil test levels, red to green. */
+.lvl{display:inline-block;min-width:62px;padding:4px 8px;border-radius:6px;font-weight:700;text-align:center;line-height:1.15}.lvl small{display:block;font-weight:600;font-size:11px;white-space:nowrap}
+.l0{background:#b3261e;color:#fff}.l1{background:#f0944d;color:#22201b}.l2{background:#f5d76a;color:#22201b}.l3{background:#a5d08a;color:#22201b}.l4{background:#2a7437;color:#fff}
+.lvls{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}#soilK{width:auto;max-width:100%}
